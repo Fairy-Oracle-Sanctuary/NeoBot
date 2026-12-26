@@ -78,6 +78,23 @@ async def shutdown():
 
 Bot 应该会回复你：“你好，[你的昵称]！”
 
+### 自动化测试
+
+- 外部独立插件包可从模板生成（自动附带最小测试 `tests/test_plugin.py`）：
+
+  ```bash
+  python scripts/new_plugin.py my_plugin --dest plugins
+  python -m pytest -q plugins/my_plugin/tests
+  ```
+
+- 清单与契约边界校验（CI 同样执行）：
+
+  ```bash
+  python scripts/validate_plugins.py --dir plugins --verbose
+  ```
+
+- 提交前建议运行全量测试与静态检查：`python -m pytest -q`、`ruff check .`。`tests/test_plugin_api_compat.py` 会守护 `neobot.plugin_api` 公开面与签名，升级框架时自动校验所有内置与外部插件。
+
 ## 插件剖析
 
 ### `plugin_manifest`(或旧式 `__plugin_meta__`)

@@ -89,11 +89,13 @@
 - ✅ 文档同步：`docs/project-structure.md`、`docs/development-standards.md` 更新分层规则与包结构约定
 - ⏳ 后续新增大插件继续沿用包结构模板；HTTP / 数据库等公共能力按需继续沉淀到 `plugin_support/` 或 `core/services/`
 
-### 3.2 测试与 CI 补强 [规划中]
+### 3.2 测试与 CI 补强 [已完成]
 
-- 为插件 API 契约建立兼容性测试套件，框架升级时自动验证所有已安装插件
-- CI（现有 `docker.yml` 之外）增加：单元测试、ruff 静态检查、manifest 校验
-- 建立插件示例仓库 / 模板仓库，新插件从模板生成，自带最小测试
+- ✅ 插件 API 兼容性校验：新增 `src/neobot/core/managers/plugin_compat.py` 与 `scripts/validate_plugins.py`，静态校验内置插件清单/接口版本/契约边界，以及外部插件 manifest、接口版本、插件依赖、Python 依赖与整包契约边界
+- ✅ 兼容性测试套件：新增 `tests/test_plugin_api_compat.py`，固化 `plugin_api` 公开面与关键签名，框架升级时自动校验全部内置插件、示例模板与外部插件目录
+- ✅ CI 门禁（`.github/workflows/ci.yml`）：新增全仓 `ruff check .`、单元测试 `pytest`、插件 manifest/契约校验（含 `examples/plugin_template` 最小测试）；同时修复全仓存量 ruff 问题
+- ✅ 插件模板与脚手架：`examples/plugin_template/` 自带 README 与最小 pytest 测试；`scripts/new_plugin.py` 支持从模板生成新插件（manifest / 入口 / README / 测试）
+- ⏳ 后续：增加覆盖率门槛与第三方插件模板仓库的独立维护
 
 ### 3.3 文档体系整合 [已完成]
 
@@ -142,7 +144,7 @@
 | 包管理器 CLI + Registry | 已完成 | 高 | manifest 规范 |
 | 热插拔与回滚 | 已完成 | 中 | 独立打包 |
 | 插件隔离沙箱 | 已完成 | 中 | 热插拔稳定后 |
-| 测试 / CI 补强 | 规划中 | 中 | 无 |
+| 测试 / CI 补强 | 已完成 | 中 | 无 |
 | 文档整合 | 已完成 | 中 | 无 |
 | 插件市场页 | 构想中 | 低 | Registry 上线后 |
 

@@ -134,16 +134,25 @@ plugins/my_plugin/
 
 `__init__.py` 可重导出旧版模块级函数/常量，保证既有插件外部引用与测试兼容；处理器和生命周期钩子必须定义在 `__init__.py` 中（否则插件加载器按模块名卸载/调用钩子时会找不到）。
 
-### 4. 插件元信息
-每个插件文件都应在顶部定义 `__plugin_meta__` 字典，以供帮助系统使用。
+### 4. 插件元信息与自动化测试
+每个用户可见插件都应在入口使用 `define_plugin(...)` 声明清单（旧式 `__plugin_meta__` 字典仍兼容，但新插件统一使用新写法）：
 
 ```python
-__plugin_meta__ = {
-    "name": "插件名称",
-    "description": "插件功能的简要描述。",
-    "usage": "插件的使用方法，例如 `/command [args]`。"
-}
+from neobot.plugin_api import define_plugin
+
+plugin_manifest = define_plugin(
+    name="my_plugin",
+    description="插件功能的简要描述。",
+    usage="插件的使用方法，例如 `/command [args]`。",
+    version="0.1.0",
+    author="your-name",
+)
 ```
+
+- 新插件优先从模板或脚手架生成，自带最小测试：`examples/plugin_template/`、`python scripts/new_plugin.py <name> --dest plugins`；
+- 提交前运行 `ruff check .`、`python -m pytest -q`、`python scripts/validate_plugins.py`；
+- CI（`.github/workflows/ci.yml`）包含全仓 ruff、单元测试、插件 manifest/契约校验与模板测试；
+- `neobot.plugin_api` 的公开符号与关键参数由 `tests/test_plugin_api_compat.py` 守护，不兼容改动需提升 `API_VERSION` 并同步更新测试与迁移说明。
 
 ## Git 提交约定
 

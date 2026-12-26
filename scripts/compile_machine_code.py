@@ -25,6 +25,7 @@
 import os
 import sys
 import glob
+import importlib.util
 import subprocess
 import shutil
 
@@ -190,9 +191,7 @@ def main():
     if not (sys.version_info.major == 3 and sys.version_info.minor >= 8):
         print("警告: 推荐使用 Python 3.8+ 以获得最佳性能。")
     
-    try:
-        import mypyc
-    except ImportError:
+    if importlib.util.find_spec("mypyc") is None:
         print("错误: 未安装 mypyc，请运行: pip install mypyc")
         sys.exit(1)
         

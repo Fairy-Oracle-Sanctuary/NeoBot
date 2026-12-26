@@ -229,3 +229,57 @@ python scripts/plugin_manager.py uninstall hello_world
 - 进程隔离下插件不能直接使用主进程的 Redis/MySQL 连接、图片渲染、本地文件服务和跨平台消息总线；需要这些能力的插件应保持 `inprocess` 并仅申请最小权限，或等待后续容器/RPC 服务扩展；
 - `manifest.dependencies` 仅保证加载顺序，不提供跨进程 Python 模块导入；
 - 容器级隔离（复用 `sandbox.Dockerfile`）作为后续增强方向，接口层已按可替换宿主设计（`ProcessPluginHost` 协议不变）。
+
+## 8. 兼容性校验、CI 与模板脚手架
+
+### 8.1 兼容性校验
+
+使用 `scripts/validate_plugins.py` 可一次性校验内置插件与外部插件目录：
+
+```bash
+python scripts/validate_plugins.py                 # 内置插件 + examples 模板 + 默认外部插件目录
+python scripts/validate_plugins.py --dir plugins -v
+python scripts/validate_plugins.py --json
+```
+
+校验内容：
+
+- **内置插件**：静态解析 `plugin_manifest = define_plugin(...)`，校验 `name` / `version` 格式与 `api_version` 是否与当前 `API_VERSION` 一致，并扫描是否 import `neobot.core.*` / `neobot.adapters.*`；未声明清单的低调/工具模块默认仅告警（`--require-builtin-manifest` 可改为错误）。
+- **外部插件包**：校验 `manifest.json` 结构、接口版本、入口文件、插件依赖是否存在、Python 依赖是否满足、整包递归契约边界，以及插件名与内置插件冲突。
+- 校验脚本只做静态分析与清单解析，不会导入或执行插件代码，可安全用于 CI 与离线环境；存在错误时退出码为 1。
+
+自动化测试 `tests/test_plugin_api_compat.py` 会固化 `neobot.plugin_api` 的公开符号与关键函数签名，并在框架升级时自动验证所有内置插件、示例模板与外部插件目录；破坏兼容性的改动应在测试中显式更新并提升 `API_VERSION`。
+
+### 8.2 从模板创建插件
+
+模板目录 `examples/plugin_template/` 包含：
+
+```
+manifest.json          # 插件清单
+plugin.py              # 入口文件（仅从 neobot.plugin_api 导入）
+README.md              # 使用说明
+tests/test_plugin.py   # 最小 pytest：清单一致性、契约边界、指令处理
+```
+
+可直接复制目录，或用脚手架生成并自动替换插件名/指令/描述/作者：
+
+```bash
+python scripts/new_plugin.py my_plugin --dest plugins --command hello \
+  --description "我的插件" --author your-name
+
+# 生成后可运行模板自带测试与校验
+python -m pytest -q plugins/my_plugin/tests
+python scripts/validate_plugins.py --dir plugins
+```
+
+生成器默认生成 `isolation = "process"`、`trust = "low"` 的声明，可按需修改 `manifest.json`。
+
+### 8.3 CI 门禁
+
+`.github/workflows/ci.yml` 在原有密钥扫描与依赖漏洞扫描之外，包含：
+
+| Job | 内容 |
+|---|---|
+| `lint` | 全仓 `ruff check .` |
+| `test` | 安装 `requirements.txt` 后执行 `python -m pytest --tb=short -q` |
+| `plugins` | 执行 `scripts/validate_plugins.py --verbose` 校验 manifest/契约，并运行 `examples/plugin_template/tests` |

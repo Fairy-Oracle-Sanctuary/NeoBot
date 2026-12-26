@@ -6,7 +6,7 @@ from neobot.models.message import MessageSegment
 
 from .service import BeatmapMeta
 from .ghost_song.fetcher import resolve_and_fetch, FetchError as FetcherError
-from .difficulty.calculator import calculate_difficulty, calculate_difficulty_async, DIFFICULTY_HELP
+from .difficulty.calculator import calculate_difficulty_async, DIFFICULTY_HELP
 from .difficulty.diagnostics import diagnose, MapDiagnostics
 
 logger = ModuleLogger("osu_plugin")
