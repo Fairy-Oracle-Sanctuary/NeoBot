@@ -395,6 +395,27 @@ class DiscordModel(BaseModel):
     proxy_type: str = "http"
 
 
+class TelegramModel(BaseModel):
+    """
+    对应 `config.toml` 中的 `[telegram]` 配置块。
+    """
+    enabled: bool = False
+    token: str = ""
+    proxy: Optional[str] = None
+    api_base_url: str = "https://api.telegram.org"
+    poll_timeout: int = Field(default=30, ge=1)
+
+    @field_validator("api_base_url")
+    @classmethod
+    def _validate_api_base_url(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("不能为空，需为 http(s) URL")
+        lowered = value.strip().lower()
+        if not (lowered.startswith("http://") or lowered.startswith("https://")):
+            raise ValueError("必须以 http:// 或 https:// 开头")
+        return value.strip().rstrip("/")
+
+
 class CrossPlatformMapping(BaseModel):
     """
     跨平台映射配置
@@ -535,6 +556,7 @@ class ConfigModel(BaseModel):
     divingfish: DivingFishModel = Field(default_factory=DivingFishModel)
     local_file_server: LocalFileServerModel = Field(default_factory=LocalFileServerModel)
     discord: DiscordModel = Field(default_factory=DiscordModel)
+    telegram: TelegramModel = Field(default_factory=TelegramModel)
     cross_platform: CrossPlatformModel = Field(default_factory=CrossPlatformModel)
     logging: LoggingModel = Field(default_factory=LoggingModel)
     mcc_adapter: McCAdapterModel = Field(default_factory=McCAdapterModel)

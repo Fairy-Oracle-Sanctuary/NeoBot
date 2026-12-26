@@ -446,7 +446,9 @@ class MessageHandler(BaseHandler):
 
             permission_granted = True
             if permission:
-                permission_granted = await permission_manager.check_permission(event.user_id, permission)
+                permission_granted = await permission_manager.check_permission(
+                    event.user_id, permission, platform="qq"
+                )
 
             if not permission_granted and not override_check:
                 permission_name = permission.name if isinstance(permission, Permission) else permission
@@ -542,7 +544,9 @@ class MessageHandler(BaseHandler):
 
         permission_granted = True
         if permission:
-            permission_granted = await permission_manager.check_permission(ctx.user_id, permission)
+            permission_granted = await permission_manager.check_permission(
+                ctx.user_id, permission, platform=platform or "qq"
+            )
 
         if not permission_granted and not override_check:
             permission_name = permission.name if isinstance(permission, Permission) else permission

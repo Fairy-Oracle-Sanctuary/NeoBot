@@ -15,7 +15,7 @@ NeoBot 的配置由三层组成：
 | 分组 | 配置节 | 说明 |
 |---|---|---|
 | `core` 核心 | `bot`、`logging`、`threading`、`image_manager`、`link_cache`、`plugins` | 进程基础行为、日志、线程池、渲染、缓存与插件框架 |
-| `platform` 平台 | `napcat_ws`、`discord`、`reverse_ws`、`local_file_server`、`cross_platform`、`mcc_adapter` | 各平台接入与消息转发 |
+| `platform` 平台 | `napcat_ws`、`discord`、`telegram`、`reverse_ws`、`local_file_server`、`cross_platform`、`mcc_adapter` | 各平台接入与消息转发 |
 | `service` 基础设施 | `redis`、`mysql`、`docker`、`code_py` | 数据库、容器与代码沙箱 |
 | `plugin` 功能插件 | `daily`、`daily_cp`、`daily_news`、`dice`、`poke`、`poll`、`caption`、`saucenao`、`e926`、`music`、`birthday`、`chatty`、`reminder`、`bilibili`、`douyin`、`jinman`、`ehentai`、`divingfish` | 内置功能插件的参数 |
 
@@ -121,7 +121,7 @@ greeting = "早上好"
 
 - **有效变更**：重新解析并校验通过后原子替换内存配置，`global_config.xxx` 之后读取到的都是新值；`[logging]` 变更会立即重挂日志 sink（级别与保留天数）；
 - **校验失败 / TOML 语法错误**：保留旧配置继续运行，并输出人性化错误信息，修复文件后会再次自动重载；
-- **需要重启才能完全生效的配置节**：`napcat_ws`、`redis`、`mysql`、`docker`、`reverse_ws`、`local_file_server`、`discord`、`mcc_adapter`（涉及连接/端口/客户端生命周期）；变更时日志会列出需要重启的字段，其他配置节热生效；
+- **需要重启才能完全生效的配置节**：`napcat_ws`、`redis`、`mysql`、`docker`、`reverse_ws`、`local_file_server`、`discord`、`telegram`、`mcc_adapter`（涉及连接/端口/客户端生命周期）；变更时日志会列出需要重启的字段，其他配置节热生效；
 - **插件配置变更**：清理插件配置缓存并记录日志，下次 `plugin_config.get()` 时自动刷新；
 - 也支持通过 Python API 主动触发：
 
@@ -164,5 +164,6 @@ result = global_config.reload()
 | `NEOBOT_PLUGIN_ISOLATION` | 外部插件默认隔离模式（`inprocess` / `process`） |
 | `LOG_LEVEL` / `LOG_FILE_LEVEL` / `LOG_CONSOLE_LEVEL` / `LOG_RETENTION_DAYS` | 日志配置覆盖 |
 | `REDIS_*` / `MYSQL_*` / `DISCORD_TOKEN` / `NAPCAT_WS_*` 等 | 敏感配置覆盖，优先级高于 `config.toml` 与 `config.d` |
+| `TELEGRAM_ENABLED` / `TELEGRAM_TOKEN` / `TELEGRAM_PROXY` | Telegram 适配器开关（`true/false`）、Bot Token 与代理地址覆盖；启用需 `enabled=true` 且配置 Token |
 
 > 环境变量始终在 `config.toml` 与 `config.d/*.toml` 合并之后应用。

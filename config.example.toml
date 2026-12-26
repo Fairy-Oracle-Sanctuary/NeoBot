@@ -4,7 +4,7 @@
 # 配置分节治理（详见 docs/configuration.md）：
 #   一、核心配置（进程、日志、线程、缓存、插件框架）
 #   二、基础设施（Redis / MySQL / Docker / /py 沙箱）
-#   三、平台接入（QQ/NapCat、Discord、反向 WebSocket、本地文件服务、跨平台、MCC）
+#   三、平台接入（QQ/NapCat、Discord、Telegram、反向 WebSocket、本地文件服务、跨平台、MCC）
 #   四、功能插件（内置插件行为参数）
 #
 # 可选的分文件覆盖：把需要覆盖的配置节写到 config.toml 同级的 config.d/*.toml，
@@ -121,6 +121,15 @@ token = ""
 [discord]
 enabled = false
 token = ""
+
+[telegram]
+# 启用需同时满足 enabled = true 且 token 非空
+# 环境变量覆盖：TELEGRAM_ENABLED / TELEGRAM_TOKEN / TELEGRAM_PROXY
+enabled = false
+token = ""
+proxy = ""  # 如 "http://127.0.0.1:7890" 或 "socks5://127.0.0.1:1080"
+api_base_url = "https://api.telegram.org"  # http/https，正整数的 poll_timeout
+poll_timeout = 30
 
 [cross_platform]
 enabled = false

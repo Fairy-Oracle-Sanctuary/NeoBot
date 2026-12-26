@@ -42,6 +42,7 @@ from .config_models import (
     DivingFishModel,
     LocalFileServerModel,
     DiscordModel,
+    TelegramModel,
     CrossPlatformModel,
     LoggingModel,
     McCAdapterModel,
@@ -78,6 +79,7 @@ CONFIG_SECTION_GROUPS: Dict[str, Tuple[str, ...]] = {
     "platform": (
         "napcat_ws",
         "discord",
+        "telegram",
         "reverse_ws",
         "local_file_server",
         "cross_platform",
@@ -116,6 +118,7 @@ RESTART_REQUIRED_SECTIONS = frozenset(
         "reverse_ws",
         "local_file_server",
         "discord",
+        "telegram",
         "mcc_adapter",
     }
 )
@@ -432,6 +435,20 @@ class Config:
             discord_config['token'] = env_loader.get('DISCORD_TOKEN', discord_config.get('token', ''))
             discord_config['proxy'] = env_loader.get('DISCORD_PROXY', discord_config.get('proxy'))
 
+        # Telegram 配置
+        if (
+            'telegram' in raw_config
+            or env_loader.get('TELEGRAM_TOKEN')
+            or env_loader.get('TELEGRAM_PROXY')
+            or env_loader.get('TELEGRAM_ENABLED') is not None
+        ):
+            tg_config = raw_config.setdefault('telegram', {})
+            tg_config['enabled'] = env_loader.get_bool(
+                'TELEGRAM_ENABLED', tg_config.get('enabled', False)
+            )
+            tg_config['token'] = env_loader.get('TELEGRAM_TOKEN', tg_config.get('token', ''))
+            tg_config['proxy'] = env_loader.get('TELEGRAM_PROXY', tg_config.get('proxy'))
+
         # Bilibili 配置
         if 'bilibili' in raw_config:
             bili_config = raw_config['bilibili']
@@ -700,6 +717,11 @@ class Config:
     def discord(self) -> DiscordModel:
         """获取 Discord 配置"""
         return self._model.discord
+
+    @property
+    def telegram(self) -> TelegramModel:
+        """获取 Telegram 配置"""
+        return self._model.telegram
 
     @property
     def cross_platform(self) -> CrossPlatformModel:

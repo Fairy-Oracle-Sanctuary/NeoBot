@@ -158,7 +158,7 @@ async def test_h4_override_permission_check_passes_real_permission_result(monkey
 
     await handler._dispatch_platform_commands(ctx, raw_text="/赞我", prefix_found="/")
     assert received == [False]
-    mock_pm.check_permission.assert_awaited_once_with(10001, Permission.OP)
+    mock_pm.check_permission.assert_awaited_once_with(10001, Permission.OP, platform="qq")
 
     # 有权限时传入 True
     mock_pm.check_permission = AsyncMock(return_value=True)

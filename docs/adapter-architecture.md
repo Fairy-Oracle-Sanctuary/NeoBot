@@ -198,6 +198,7 @@ adapter_registry.register(TelegramAdapter(token="..."))
 | `OneBotAdapter` | `adapters/onebot_adapter.py` | QQ（OneBot v11）适配器，封装现有 `WS` / `Bot`，`send_segments` 走 `call_api`；支持 reply / `_no_mirror` |
 | `DiscordAdapter` | `adapters/discord_adapter.py` | 继承 `PlatformAdapter` + `discord.Client`，入站走 `dispatch_incoming`，出站 `send_segments` 复用 `DiscordToOneBotConverter`（CQ 安全转换、附件/语音、出站通知） |
 | `CLIAdapter` | `adapters/cli_adapter.py` | `platform="cli"`，终端调试平台适配器；`CLIDebugger` 通过标准入站/出站流程调试插件 |
+| `TelegramAdapter` | `adapters/telegram_adapter.py` | `platform="telegram"`，基于 `httpx` 与 Telegram Bot API 长轮询（`getUpdates`）接入；支持私聊/群组、媒体/文本分段发送与 `@bot_username` 指令规范化；超长文本自动分片、异常 Token 脱敏、本地文件上传白名单/大小限制、`start_background()` 后台启动与 `getMe` 失败重试 |
 | MCC 转发层 | `adapters/mcc_adapter/` | 服务连接/转发集成，不属于聊天消息平台，不注册为 `PlatformAdapter` |
 
 ## 4. 迁移状态

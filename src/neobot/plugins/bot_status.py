@@ -355,8 +355,10 @@ async def handle_status(bot: Bot, event: MessageEvent, args: list[str]):
                 "python_version": "获取失败",
             }
 
-        # 脱敏：主机名/内网IP/公网IP 属基础设施信息，仅管理员可见
-        if not await permission_manager.check_permission(event.user_id, Permission.ADMIN):
+        # 脱敏：主机名/内网IP/公网IP 属基础设施信息，仅管理员可见；按平台隔离权限
+        if not await permission_manager.check_permission(
+            event.user_id, Permission.ADMIN, platform=getattr(event, "platform", "qq")
+        ):
             network_info = {
                 "hostname": "已隐藏",
                 "local_ip": "已隐藏",

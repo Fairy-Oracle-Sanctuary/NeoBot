@@ -89,6 +89,12 @@ FIELD_HINTS: Dict[str, FieldHint] = {
     "threading.client_max_workers": FieldHint(
         "HTTP 客户端线程数（1-50）", (), "client_max_workers = 5"
     ),
+    "telegram.poll_timeout": FieldHint(
+        "Telegram 长轮询超时秒数（正整数）", (), "poll_timeout = 30"
+    ),
+    "telegram.api_base_url": FieldHint(
+        "Telegram Bot API 基础地址", (), 'api_base_url = "https://api.telegram.org"'
+    ),
     "redis.port": FieldHint("Redis 端口", (), "port = 6379"),
     "mysql.port": FieldHint("MySQL 端口", (), "port = 3306"),
     "reverse_ws.port": FieldHint("反向 WebSocket 端口", (), "port = 3002"),

@@ -104,11 +104,17 @@ from neobot.core.permission import Permission
 
 async def manual_permission_check(event):
     user_id = event.user_id
-    if not await permission_manager.check_permission(user_id, Permission.ADMIN):
+    # QQ 消息可省略 platform；其他平台请传入平台名做命名空间隔离
+    platform = getattr(event, "platform", "qq")
+    if not await permission_manager.check_permission(user_id, Permission.ADMIN, platform=platform):
         await event.reply("您没有执行此命令的权限。")
         return
     await event.reply("权限校验通过。")
 ```
+
+> 权限存储按平台命名空间隔离：QQ（默认）沿用裸 `user_id`，其它平台使用 `platform:user_id` 键
+> （例如 `telegram:123456`），避免不同平台数字 ID 撞号串权。
+> 管理跨平台权限时可调用 `permission_manager.set_user_permission(user_id, Permission.OP, platform="telegram")`。
 
 ## 消息处理
 

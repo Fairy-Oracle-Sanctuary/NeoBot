@@ -9,6 +9,11 @@ try:
 except ImportError:
     DiscordAdapter = None  # Discord 依赖可能未安装，容错处理
 
+try:
+    from .telegram_adapter import TelegramAdapter
+except ImportError:
+    TelegramAdapter = None  # Telegram 依赖异常时容错
+
 from neobot.core.messaging.adapter import (
     AdapterBot,
     AdapterCapabilities,
@@ -38,6 +43,7 @@ __all__ = [
     "OneBotAdapter",
     "CLIAdapter",
     "DiscordAdapter",
+    "TelegramAdapter",
     "MockBot",
     "CLIDebugger",
     "mcc_adapter",

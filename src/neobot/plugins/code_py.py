@@ -430,8 +430,10 @@ async def handle_multi_line_code(event: MessageEvent):
             multi_line_sessions[session_key].cancel()
             del multi_line_sessions[session_key]
             return True
-        # 权限校验：仅管理员可执行代码（防御权限降级等边界情况）
-        if not await permission_manager.check_permission(event.user_id, Permission.ADMIN):
+        # 权限校验：仅管理员可执行代码（防御权限降级等边界情况）；按平台隔离权限
+        if not await permission_manager.check_permission(
+            event.user_id, Permission.ADMIN, platform=getattr(event, "platform", "qq")
+        ):
             multi_line_sessions[session_key].cancel()
             del multi_line_sessions[session_key]
             await event.reply("权限不足：仅管理员可执行代码，多行输入模式已取消。")

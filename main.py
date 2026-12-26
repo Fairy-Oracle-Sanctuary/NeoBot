@@ -29,6 +29,7 @@ from neobot.core.config_loader import global_config as config
 from neobot.core.services.local_file_server import start_local_file_server, stop_local_file_server
 from neobot.adapters.discord_adapter import DiscordAdapter
 from neobot.adapters.onebot_adapter import OneBotAdapter
+from neobot.adapters.telegram_adapter import TelegramAdapter
 from neobot.core.messaging.registry import adapter_registry
 
 
@@ -237,6 +238,20 @@ async def main():
     elif config.discord.enabled:
         logger.warning("Discord 已启用，但未配置 Token，跳过启动。")
 
+    # 启动 Telegram 客户端（如果启用）
+    telegram_client = None
+    if config.telegram.enabled and config.telegram.token:
+        logger.info("正在启动 Telegram 客户端...")
+        telegram_client = TelegramAdapter(
+            token=config.telegram.token,
+            api_base_url=config.telegram.api_base_url,
+            proxy=config.telegram.proxy,
+            poll_timeout=config.telegram.poll_timeout,
+        )
+        telegram_client.start_background()
+    elif config.telegram.enabled:
+        logger.warning("Telegram 已启用，但未配置 Token，跳过启动。")
+
     # 启动文件监控
     # 监控 plugins 目录
     plugin_path = os.path.join(ROOT_DIR, "src", "neobot", "plugins")
@@ -327,6 +342,9 @@ async def main():
             
         if discord_client:
             await discord_client.close()
+
+        if telegram_client:
+            await telegram_client.stop()
 
         # 插件关闭钩子（取消后台任务）。单个插件失败不影响其余清理。
         try:

@@ -37,7 +37,7 @@ class MessageSegment:
 class PlatformMessage:
     """跨平台统一消息（消息总线载荷）。"""
 
-    platform: str            # "qq" | "discord" | "cli" | "mcc"
+    platform: str            # "qq" | "discord" | "telegram" | "cli" | "mcc"
     channel_id: Any          # QQ 群号 / Discord 频道 ID
     channel_type: str        # "group" | "private"
     message_id: Any

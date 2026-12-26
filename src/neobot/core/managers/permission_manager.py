@@ -73,6 +73,18 @@ class PermissionManager(Singleton):
             self._lock = asyncio.Lock()
         return self._lock
 
+    @staticmethod
+    def permission_key(user_id: int, platform: str | None = None) -> str:
+        """生成权限存储键：QQ（默认）沿用裸 user_id，其它平台使用 ``platform:user_id``。
+
+        不同平台的用户 ID 可能撞号（例如 Telegram 与 QQ 都是纯数字），
+        按平台命名空间隔离可避免权限串号，同时保持既有 permissions.json 向后兼容。
+        """
+        platform_name = (platform or "").strip().lower()
+        if not platform_name or platform_name == "qq":
+            return str(user_id)
+        return f"{platform_name}:{user_id}"
+
     @contextmanager
     def _file_lock(self):
         """跨进程文件锁（POSIX），与进程内 asyncio.Lock 组合保护读改写。"""
@@ -290,67 +302,78 @@ class PermissionManager(Singleton):
         except Exception as e:
             logger.error(f"备份权限数据到 permissions.json 失败: {e}")
 
-    async def get_user_permission(self, user_id: int) -> Permission:
+    async def get_user_permission(self, user_id: int, platform: str | None = None) -> Permission:
         """
         获取指定用户的权限对象
 
         优先检查是否为机器人管理员，然后从 Redis 查询。
+        `platform` 用于跨平台隔离：QQ 沿用裸 user_id（向后兼容），
+        其他平台使用 ``platform:user_id`` 命名空间键，避免不同平台数字 ID 撞号串权。
         """
+        key = self.permission_key(user_id, platform)
         # 检查用户是否为管理员（Redis Set 中的存在性检查）
         try:
-            if await redis_manager.redis.sismember(self._REDIS_ADMINS_KEY, str(user_id)):
+            if await redis_manager.redis.sismember(self._REDIS_ADMINS_KEY, key):
                 return Permission.ADMIN
         except Exception as e:
             logger.error(f"从 Redis 检查管理员权限失败: {e}")
 
         try:
-            level_name = await redis_manager.redis.hget(self._REDIS_KEY, str(user_id))
+            level_name = await redis_manager.redis.hget(self._REDIS_KEY, key)
             if level_name:
                 return _PERMISSIONS.get(level_name, Permission.USER)
         except Exception as e:
-            logger.error(f"从 Redis 获取用户 {user_id} 权限失败: {e}")
+            logger.error(f"从 Redis 获取用户 {key} 权限失败: {e}")
         
         return Permission.USER
 
-    async def set_user_permission(self, user_id: int, permission: Permission) -> None:
+    async def set_user_permission(
+        self, user_id: int, permission: Permission, platform: str | None = None
+    ) -> None:
         """
         设置指定用户的权限级别，首先更新文件，然后同步到 Redis 缓存
         """
         if not isinstance(permission, Permission):
             raise ValueError(f"无效的权限对象: {permission}")
 
+        key = self.permission_key(user_id, platform)
         try:
             def _mutate(users: Dict[str, str]):
-                users[str(user_id)] = permission.value
+                users[key] = permission.value
                 return True, None
 
             await self._update_users(_mutate)
-            logger.info(f"已设置用户 {user_id} 的权限为 {permission.value}，并同步到 Redis")
+            logger.info(f"已设置用户 {key} 的权限为 {permission.value}，并同步到 Redis")
         except Exception as e:
-            logger.error(f"设置用户 {user_id} 权限失败: {e}")
+            logger.error(f"设置用户 {key} 权限失败: {e}")
 
-    async def remove_user(self, user_id: int) -> None:
+    async def remove_user(self, user_id: int, platform: str | None = None) -> None:
         """
         从权限设置中移除指定用户，首先更新文件，然后同步到 Redis 缓存
         """
+        key = self.permission_key(user_id, platform)
         try:
             def _mutate(users: Dict[str, str]):
-                user_id_str = str(user_id)
-                changed = user_id_str in users
+                changed = key in users
                 if changed:
-                    del users[user_id_str]
+                    del users[key]
                 return changed, None
 
             await self._update_users(_mutate)
-            logger.info(f"已从权限设置中移除用户 {user_id}，并同步到 Redis")
+            logger.info(f"已从权限设置中移除用户 {key}，并同步到 Redis")
         except Exception as e:
-            logger.error(f"移除用户 {user_id} 权限失败: {e}")
+            logger.error(f"移除用户 {key} 权限失败: {e}")
 
-    async def check_permission(self, user_id: int, required_permission: Permission) -> bool:
+    async def check_permission(
+        self, user_id: int, required_permission: Permission, platform: str | None = None
+    ) -> bool:
         """
         检查用户是否具有指定权限级别
+
+        `platform` 指定消息来源平台（`qq` / `telegram` / ...）；为 None 时按
+        QQ 裸 user_id 处理，保持既有调用与数据文件的兼容性。
         """
-        user_permission = await self.get_user_permission(user_id)
+        user_permission = await self.get_user_permission(user_id, platform)
         
         # 增强类型检查，防止将property对象等错误类型传递进来
         if not isinstance(required_permission, Permission):
@@ -382,66 +405,73 @@ class PermissionManager(Singleton):
             
         return permissions
 
-    async def is_admin(self, user_id: int) -> bool:
+    async def is_admin(self, user_id: int, platform: str | None = None) -> bool:
         """
         检查用户是否为管理员
         """
         try:
-            return await redis_manager.redis.sismember(self._REDIS_ADMINS_KEY, str(user_id))
+            return await redis_manager.redis.sismember(
+                self._REDIS_ADMINS_KEY, self.permission_key(user_id, platform)
+            )
         except Exception as e:
             logger.error(f"从 Redis 检查管理员权限失败: {e}")
             return False
 
-    async def add_admin(self, user_id: int) -> bool:
+    async def add_admin(self, user_id: int, platform: str | None = None) -> bool:
         """
         添加管理员，首先更新文件，然后同步到 Redis 缓存
         """
+        key = self.permission_key(user_id, platform)
         try:
             def _mutate(users: Dict[str, str]):
-                user_id_str = str(user_id)
-                if users.get(user_id_str) == Permission.ADMIN.value:
+                if users.get(key) == Permission.ADMIN.value:
                     return False, False
-                users[user_id_str] = Permission.ADMIN.value
+                users[key] = Permission.ADMIN.value
                 return True, True
 
             changed = await self._update_users(_mutate)
             if not changed:
                 return False  # 用户已经是管理员
-            logger.info(f"已添加新管理员 {user_id}，并同步到 Redis")
+            logger.info(f"已添加新管理员 {key}，并同步到 Redis")
             return True
         except Exception as e:
-            logger.error(f"添加管理员 {user_id} 失败: {e}")
+            logger.error(f"添加管理员 {key} 失败: {e}")
             return False
 
-    async def remove_admin(self, user_id: int) -> bool:
+    async def remove_admin(self, user_id: int, platform: str | None = None) -> bool:
         """
         从管理员列表中移除用户，首先更新文件，然后同步到 Redis 缓存
         """
+        key = self.permission_key(user_id, platform)
         try:
             def _mutate(users: Dict[str, str]):
-                user_id_str = str(user_id)
-                if users.get(user_id_str) != Permission.ADMIN.value:
+                if users.get(key) != Permission.ADMIN.value:
                     return False, False
                 # 将管理员降级为普通用户
-                users[user_id_str] = Permission.USER.value
+                users[key] = Permission.USER.value
                 return True, True
 
             changed = await self._update_users(_mutate)
             if not changed:
                 return False  # 用户不是管理员
-            logger.info(f"已从管理员列表中移除用户 {user_id}，并同步到 Redis")
+            logger.info(f"已从管理员列表中移除用户 {key}，并同步到 Redis")
             return True
         except Exception as e:
-            logger.error(f"移除管理员 {user_id} 失败: {e}")
+            logger.error(f"移除管理员 {key} 失败: {e}")
             return False
 
     async def get_all_admins(self) -> Set[int]:
         """
-        从 Redis 获取所有管理员的集合
+        从 Redis 获取所有管理员的集合（仅包含 QQ 裸数字 ID，跨平台键不在此列）
         """
         try:
             admins = await redis_manager.redis.smembers(self._REDIS_ADMINS_KEY)
-            return {int(admin_id) for admin_id in admins}
+            result: Set[int] = set()
+            for admin_id in admins:
+                admin_id_str = str(admin_id)
+                if admin_id_str.isascii() and admin_id_str.isdigit():
+                    result.add(int(admin_id_str))
+            return result
         except Exception as e:
             logger.error(f"从 Redis 获取所有管理员失败: {e}")
             return set()
