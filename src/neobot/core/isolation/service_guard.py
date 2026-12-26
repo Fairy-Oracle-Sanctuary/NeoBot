@@ -82,6 +82,11 @@ class GuardedService:
             raise PluginIsolationError("外部插件不允许修改框架服务对象")
         setattr(object.__getattribute__(self, "_target"), name, value)
 
+    def __delattr__(self, name: str) -> None:
+        if current_policy() is not None:
+            raise PluginIsolationError("外部插件不允许修改框架服务对象")
+        delattr(object.__getattribute__(self, "_target"), name)
+
     def __repr__(self) -> str:
         target = object.__getattribute__(self, "_target")
         return f"<GuardedService {type(target).__name__}>"
@@ -116,6 +121,11 @@ class GuardedConfig:
         if current_policy() is not None:
             raise PluginIsolationError("外部插件不允许修改全局配置")
         setattr(object.__getattribute__(self, "_target"), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        if current_policy() is not None:
+            raise PluginIsolationError("外部插件不允许修改全局配置")
+        delattr(object.__getattribute__(self, "_target"), name)
 
     def __repr__(self) -> str:
         target = object.__getattribute__(self, "_target")

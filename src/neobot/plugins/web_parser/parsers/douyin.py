@@ -10,19 +10,19 @@ import asyncio
 from typing import Optional, Dict, Any, List
 from urllib.parse import urljoin, urlparse
 from neobot.plugin_api import logger, input_validator, global_config as config, download_to_local, get_local_file_server
+from neobot.plugin_support.ffmpeg import is_ffmpeg_available, run_ffmpeg
 from neobot.models import MessageEvent, MessageSegment
 from ..base import BaseParser
 from ..utils import extract_original_text
 from .douyin_web import parse_douyin_web
 from cachetools import TTLCache
 
-# ffmpeg 可用性标志（抖音动态图集 + BGM 合成需要）
-FFMPEG_AVAILABLE = False
-try:
-    subprocess.run(["ffmpeg", "-version"], capture_output=True, check=True, timeout=10)
-    FFMPEG_AVAILABLE = True
-except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
-    logger.warning("[抖音解析器] ffmpeg 未安装，动态图集将不带背景音乐发送")
+# ffmpeg 可用性标志（公共库统一探测并缓存，动态图集 + BGM 合成需要）
+FFMPEG_AVAILABLE = is_ffmpeg_available(
+    logger=logger,
+    label="抖音解析器",
+    missing_message="ffmpeg 未安装，动态图集将不带背景音乐发送",
+)
 
 
 class DouyinParser(BaseParser):
@@ -625,8 +625,6 @@ class DouyinParser(BaseParser):
     }
     # 静态图集轮播合成视频的固定时长(秒)：图片序列循环到该时长
     _STATIC_CLIP_SECONDS = 15
-    # 限制并发 ffmpeg 合成任务，避免多条视频同时转码耗尽 CPU/内存
-    _FFMPEG_SEMAPHORE = asyncio.Semaphore(2)
 
     @staticmethod
     def _local_url_to_path(server, local_url: str) -> Optional[os.PathLike]:
@@ -688,14 +686,13 @@ class DouyinParser(BaseParser):
                             with open(list_path, "w") as f:
                                 for p in video_paths:
                                     f.write(f"file '{p}'\n")
-                            async with self._FFMPEG_SEMAPHORE:
-                                result = await asyncio.to_thread(
-                                    subprocess.run,
-                                    ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path,
-                                     "-stream_loop", "-1", "-i", str(music_path),
-                                     "-map", "0:v:0", "-map", "1:a:0",
-                                     "-c:v", "copy", "-c:a", "aac", "-shortest", str(out_path)],
-                                    capture_output=True, text=True, timeout=120)
+                            result = await run_ffmpeg(
+                                ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path,
+                                 "-stream_loop", "-1", "-i", str(music_path),
+                                 "-map", "0:v:0", "-map", "1:a:0",
+                                 "-c:v", "copy", "-c:a", "aac", "-shortest", str(out_path)],
+                                timeout=120,
+                            )
                         finally:
                             os.unlink(list_path)
                     if result is None or result.returncode != 0:
@@ -706,14 +703,13 @@ class DouyinParser(BaseParser):
                         inputs += ["-stream_loop", "-1", "-i", str(music_path)]
                         fc = "".join(f"[{i}:v]" for i in range(len(video_paths)))
                         fc += f"concat=n={len(video_paths)}:v=1:a=0[v]"
-                        async with self._FFMPEG_SEMAPHORE:
-                            result = await asyncio.to_thread(
-                                subprocess.run,
-                                ["ffmpeg", "-y", *inputs, "-filter_complex", fc,
-                                 "-map", "[v]", "-map", f"{len(video_paths)}:a",
-                                 "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac",
-                                 "-shortest", str(out_path)],
-                                capture_output=True, text=True, timeout=300)
+                        result = await run_ffmpeg(
+                            ["ffmpeg", "-y", *inputs, "-filter_complex", fc,
+                             "-map", "[v]", "-map", f"{len(video_paths)}:a",
+                             "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac",
+                             "-shortest", str(out_path)],
+                            timeout=300,
+                        )
                 elif image_urls:
                     # ---- 静态图：每张 1.5s 轮播，固定 15s 总长。
                     #      两遍法：先序列→一轮轮播段，再循环段+BGM(图片序列直接
@@ -731,34 +727,31 @@ class DouyinParser(BaseParser):
                         # 图片可能为 WebP(PNG 等)但扩展名 .jpg，统一转标准 jpg
                         for i, p in enumerate(img_paths, 1):
                             conv = os.path.join(seq_dir, f"img{i}.jpg")
-                            async with self._FFMPEG_SEMAPHORE:
-                                r1 = await asyncio.to_thread(
-                                    subprocess.run,
-                                    ["ffmpeg", "-y", "-i", str(p), "-frames:v", "1", "-q:v", "2", conv],
-                                    capture_output=True, text=True, timeout=60)
+                            r1 = await run_ffmpeg(
+                                ["ffmpeg", "-y", "-i", str(p), "-frames:v", "1", "-q:v", "2", conv],
+                                timeout=60,
+                            )
                             if r1.returncode != 0 or not os.path.exists(conv):
                                 raise RuntimeError(f"图片转码失败: {r1.stderr[-200:]}")
                         # 第一遍：序列 → 一轮轮播段（framerate 2/3 = 每帧 1.5s）
-                        async with self._FFMPEG_SEMAPHORE:
-                            r2 = await asyncio.to_thread(
-                                subprocess.run,
-                                ["ffmpeg", "-y", "-framerate", "2/3", "-pattern_type", "sequence",
-                                 "-start_number", "1", "-i", os.path.join(seq_dir, "img%d.jpg"),
-                                 "-c:v", "libx264", "-preset", "veryfast", seg_path],
-                                capture_output=True, text=True, timeout=120)
+                        r2 = await run_ffmpeg(
+                            ["ffmpeg", "-y", "-framerate", "2/3", "-pattern_type", "sequence",
+                             "-start_number", "1", "-i", os.path.join(seq_dir, "img%d.jpg"),
+                             "-c:v", "libx264", "-preset", "veryfast", seg_path],
+                            timeout=120,
+                        )
                         if r2.returncode != 0:
                             raise RuntimeError(f"轮播段生成失败: {r2.stderr[-200:]}")
                         # 第二遍：循环轮播段 + BGM → 固定 15s
-                        async with self._FFMPEG_SEMAPHORE:
-                            result = await asyncio.to_thread(
-                                subprocess.run,
-                                ["ffmpeg", "-y",
-                                 "-stream_loop", "-1", "-i", seg_path,
-                                 "-stream_loop", "-1", "-i", str(music_path),
-                                 "-map", "0:v:0", "-map", "1:a:0",
-                                 "-c:v", "copy", "-c:a", "aac",
-                                 "-t", str(self._STATIC_CLIP_SECONDS), str(out_path)],
-                                capture_output=True, text=True, timeout=120)
+                        result = await run_ffmpeg(
+                            ["ffmpeg", "-y",
+                             "-stream_loop", "-1", "-i", seg_path,
+                             "-stream_loop", "-1", "-i", str(music_path),
+                             "-map", "0:v:0", "-map", "1:a:0",
+                             "-c:v", "copy", "-c:a", "aac",
+                             "-t", str(self._STATIC_CLIP_SECONDS), str(out_path)],
+                            timeout=120,
+                        )
                     finally:
                         shutil.rmtree(seq_dir, ignore_errors=True)
                 else:

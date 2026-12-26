@@ -16,23 +16,32 @@ import pytest
 # ---------------------------------------------------------------------------
 
 def test_p0_media_subprocess_calls_are_offloaded():
+    from neobot.plugin_support import ffmpeg as ffmpeg_support
     from neobot.plugins import twitter_parser
     from neobot.plugins.web_parser.parsers import bili, douyin
 
+    # 公共媒体库统一使用 to_thread 在线程池执行同步 subprocess.run，并共享并发信号量
+    helper_src = inspect.getsource(ffmpeg_support.run_ffmpeg)
+    assert "asyncio.to_thread" in helper_src
+    assert "subprocess.run" in helper_src
+    sem_src = inspect.getsource(ffmpeg_support.get_media_semaphore)
+    assert "asyncio.Semaphore" in sem_src
+
+    # 各插件不再各自直接调用 subprocess.run，而是统一走公共库
     twitter_src = inspect.getsource(twitter_parser._watermark_video)
     twitter_img_src = inspect.getsource(twitter_parser._watermark_image)
-    assert "asyncio.to_thread" in twitter_src
-    assert "asyncio.to_thread" in twitter_img_src
-    assert "result = subprocess.run(cmd" not in twitter_src
-    assert "result = subprocess.run(cmd" not in twitter_img_src
+    assert "run_ffmpeg(" in twitter_src
+    assert "run_ffmpeg(" in twitter_img_src
+    assert "subprocess.run(cmd" not in twitter_src
+    assert "subprocess.run(cmd" not in twitter_img_src
 
     bili_src = inspect.getsource(bili.BiliParser._download_and_merge_m4s)
-    assert "asyncio.to_thread" in bili_src
-    assert "result = subprocess.run(ffmpeg_cmd" not in bili_src
+    assert "run_ffmpeg(" in bili_src
+    assert "subprocess.run(ffmpeg_cmd" not in bili_src
 
     douyin_src = inspect.getsource(douyin.DouyinParser._merge_album_video_music)
-    assert douyin_src.count("asyncio.to_thread") >= 5
-    assert "subprocess.run(" not in douyin_src.replace("subprocess.run,", "")
+    assert douyin_src.count("run_ffmpeg(") >= 5
+    assert "subprocess.run(" not in douyin_src
 
 
 @pytest.mark.asyncio

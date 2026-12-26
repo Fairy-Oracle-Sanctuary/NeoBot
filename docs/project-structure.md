@@ -29,10 +29,11 @@ src/neobot/
 │   ├── api/               # OneBot v11 API 封装（account/base/friend/group/media/message）
 │   ├── data/              # 权限数据文件（admin.json / permissions.json）
 │   ├── handlers/          # 事件处理器（MessageHandler / NoticeHandler / RequestHandler）
+│   ├── isolation/         # 插件隔离：策略 / 审计守卫 / 服务代理 / 进程 Worker
 │   ├── managers/          # 管理器（command / permission / redis / mysql / plugin / browser /
 │   │                      #   image / reverse_ws / thread / bot）
 │   ├── messaging/         # 平台无关消息层（PlatformMessage / MessageBus / CommandContext）
-│   ├── services/          # 服务层（local_file_server 本地文件服务器）
+│   ├── services/          # 框架级服务（local_file_server / forward_delivery）
 │   ├── utils/             # 工具（logger / exceptions / input_validator / env_loader /
 │   │                      #   error_codes / executor / singleton / performance）
 │   ├── bot.py             # Bot 实例（继承各 API Mixin，封装合并转发等高级方法）
@@ -51,14 +52,16 @@ src/neobot/
 │   ├── cli_adapter.py     # CLI 适配器
 │   ├── router.py          # 平台路由
 │   └── mcc_adapter/       # MCC 服务适配器（adapter / mcp_client / service_client）
-├── plugins/               # 插件目录，业务逻辑都在这里
+├── plugins/               # 插件目录，业务逻辑都在这里（大插件使用包结构）
 │   ├── admin.py           # 权限管理
 │   ├── auto_approve.py    # 自动同意好友/群请求
 │   ├── bot_status.py      # Bot 状态查询（图片）
 │   ├── broadcast.py       # 管理员广播
 │   ├── code_py.py         # Python 代码沙箱执行（Docker）
+│   ├── daily_news/        # 每日早报（models / config / feed / digest / state / delivery / scheduler）
 │   ├── discord_cross/     # Discord 跨平台转发（forwarder / sender / subscription / translator ...）
 │   ├── echo.py            # Echo / 点赞
+│   ├── ehentai_parser/    # E-Hentai 解析（constants / config / api / pdf / state）
 │   ├── furry.py           # Furry 图片
 │   ├── github_parser.py   # GitHub 链接解析
 │   ├── group_welcome.py   # 群欢迎
@@ -66,12 +69,13 @@ src/neobot/
 │   ├── mcc*.py            # MCC 相关（mcc / mcc_agent / mcc_listener / mcc_map / mcc_memory / mcc_afk_data）
 │   ├── mirror_avatar.py   # 头像镜像
 │   ├── thpic.py           # 东方 Project 随机图片
-│   ├── twitter_parser.py  # Twitter/X 链接解析
+│   ├── twitter_parser/    # Twitter/X 链接解析（constants / state / api / formatting / watermark）
 │   ├── weather.py         # 天气查询
 │   ├── web_parser/        # Web 链接解析系统（bili / douyin / github）
 │   ├── Greek_alphabet/    # 希腊字母表
 │   ├── osu!_plugin/       # osu! 谱面难度评估（ts_oma node bridge）
 │   └── resource/          # 静态资源（city_code.py / help.png）
+├── plugin_support/        # 插件公共库（ffmpeg 探测 / VAAPI / 异步执行与并发限制等，无框架内核依赖）
 ├── templates/             # Jinja2 模板（help / weather / status / code_execution ...）
 ├── tests/                 # 单元测试与集成测试
 ├── docs/                  # 开发文档（本目录）
@@ -104,6 +108,29 @@ src/neobot/
 ### plugins/
 
 插件目录，所有业务逻辑都在这里。插件开发请参考 [插件开发文档](plugin-development/index.md)。
+
+较大的插件使用**包结构**（如 `web_parser/`、`discord_cross/`、`twitter_parser/`、`daily_news/`、`ehentai_parser/`）：
+入口 `__init__.py` 只保留插件清单、事件/指令注册与兼容导出，具体逻辑按
+`constants / state / config / api / formatting / scheduler / delivery` 等职责拆分到子模块。
+单文件插件建议不超过约 600 行，超过后应拆分为包。
+
+### plugin_support/
+
+插件公共库：存放与具体业务无关、可被多个插件共享的通用能力（当前包含 `ffmpeg`
+可用性探测、VAAPI 检测、`run_ffmpeg` 异步执行与进程级并发限制）。只依赖标准库
+与 `neobot.plugin_api`，不反向依赖 `core/`、`adapters/` 或具体插件。
+
+### 分层边界
+
+```
+plugin_support / plugins  ──►  plugin_api / models        （插件只使用契约与数据模型）
+        │
+adapters                  ──►  core / models / messaging  （适配器可依赖核心，不得依赖插件）
+        │
+core                      ──►  models / utils             （核心稳定边界，不得依赖 adapters / plugins）
+```
+
+上述依赖方向由 `tests/test_core_plugin_boundary.py` 与 `tests/test_layering.py` 自动校验。
 
 ### tests/
 

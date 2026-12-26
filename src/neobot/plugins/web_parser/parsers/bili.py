@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List, Union
 from urllib.parse import urljoin
 from neobot.plugin_api import logger, input_validator, global_config, download_to_local, get_local_file_server
+from neobot.plugin_support.ffmpeg import is_ffmpeg_available, run_ffmpeg
 from neobot.models import MessageEvent, MessageSegment
 from ..base import BaseParser
 from ..utils import format_duration
@@ -24,16 +25,13 @@ except ImportError:
 # bilibili_api-python 可用性标志
 BILI_API_AVAILABLE = True
 
-# ffmpeg 可用性标志
-FFMPEG_AVAILABLE = False
-# 限制并发 ffmpeg 合并任务，避免多条视频同时转码耗尽 CPU/内存
-_FFMPEG_SEMAPHORE = asyncio.Semaphore(2)
-try:
-    subprocess.run(['ffmpeg', '-version'], capture_output=True, check=True)
-    FFMPEG_AVAILABLE = True
-    logger.success("[B站解析器] ffmpeg 已安装，支持合并音视频")
-except (subprocess.CalledProcessError, FileNotFoundError):
-    logger.warning("[B站解析器] ffmpeg 未安装，视频可能没有声音。建议安装 ffmpeg 以获得完整音视频体验")
+# ffmpeg 可用性标志（公共库统一探测并缓存，并发限制由 run_ffmpeg 共享信号量提供）
+FFMPEG_AVAILABLE = is_ffmpeg_available(
+    logger=logger,
+    label="B站解析器",
+    ok_message="ffmpeg 已安装，支持合并音视频",
+    missing_message="ffmpeg 未安装，视频可能没有声音。建议安装 ffmpeg 以获得完整音视频体验",
+)
 
 # 显式指定使用 aiohttp，避免与其他库冲突
 try:
@@ -601,12 +599,8 @@ class BiliParser(BaseParser):
             
             logger.debug(f"[{self.name}] ffmpeg命令: {' '.join(ffmpeg_cmd)}")
             
-            # 在线程中执行同步 subprocess.run，避免阻塞 asyncio 事件循环
-            async with _FFMPEG_SEMAPHORE:
-                result = await asyncio.to_thread(
-                    subprocess.run, ffmpeg_cmd,
-                    capture_output=True, text=True, timeout=300,
-                )
+            # 通过公共库在线程池执行 ffmpeg，并共享进程级并发限制
+            result = await run_ffmpeg(ffmpeg_cmd, timeout=300)
             
             # 详细记录ffmpeg输出
             if result.stdout:

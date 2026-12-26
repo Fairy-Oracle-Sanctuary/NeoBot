@@ -77,15 +77,17 @@
 
 ## 三、可维护性提升
 
-**现状**：核心与插件同仓，部分插件单文件体量较大（如 `web_parser`、MCC 系列），文档分散在 `docs/` 与 `docs/` 两处。
+**现状**：核心与插件同仓，已按「核心 / 适配器 / 插件」三层组织，较大的插件（`web_parser`、`discord_cross`、`twitter_parser`、`daily_news`、`ehentai_parser`）已拆分为包结构；插件公共能力沉淀到 `plugin_support/`，文档统一在 `docs/`。
 
 **目标**：让新开发者一天内能看懂结构、三十分钟能写出第一个插件。
 
-### 3.1 代码分层重构 [进行中]
+### 3.1 代码分层重构 [已完成]
 
-- 持续推进"核心 / 适配器 / 插件"三层分离，核心目录 `core/` 保持"非请勿动"的稳定边界
-- 拆分过大的单文件插件为包结构（参考 `web_parser/`、`discord_cross/` 的目录化改造）
-- 消灭重复逻辑：公共能力（图片、HTTP、数据库访问）收敛到 `core/services/` 或插件公共库
+- ✅ 三层边界固化：`core/` 不依赖 `adapters/`、`plugins/`；`adapters/` 可依赖 `core/` 但不依赖 `plugins/`；插件仅使用 `plugin_api` / `models` / `plugin_support`；由 `tests/test_core_plugin_boundary.py` 与 `tests/test_layering.py` 自动校验
+- ✅ 大型单文件插件包化：`twitter_parser/`（constants/state/api/formatting/watermark）、`daily_news/`（models/config/feed/digest/state/delivery/scheduler）、`ehentai_parser/`（constants/config/api/pdf/state）完成拆分；入口 `__init__.py` 仅保留清单/注册/兼容导出；新增单文件插件 ~600 行上限约束
+- ✅ 消灭重复逻辑：新增插件公共库 `src/neobot/plugin_support/`（`ffmpeg` 可用性探测、VAAPI 检测、`run_ffmpeg` 线程池执行与进程级共享并发限制）；B站/抖音/Twitter 三个解析器统一复用，不再各自探测与直调 `subprocess.run`
+- ✅ 文档同步：`docs/project-structure.md`、`docs/development-standards.md` 更新分层规则与包结构约定
+- ⏳ 后续新增大插件继续沿用包结构模板；HTTP / 数据库等公共能力按需继续沉淀到 `plugin_support/` 或 `core/services/`
 
 ### 3.2 测试与 CI 补强 [规划中]
 

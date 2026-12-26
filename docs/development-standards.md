@@ -109,7 +109,32 @@
 - **访问方式**: 所有配置项都应通过 `from neobot.core.config_loader import global_config` 来访问。
 - **禁止**: 在代码中硬编码任何配置值（如 API 地址、端口、文件路径等）。
 
-### 3. 插件元信息
+### 3. 分层架构约定（core / adapters / plugins）
+
+项目保持三层分离，新增代码必须遵守以下依赖方向（由 `tests/test_core_plugin_boundary.py` 与 `tests/test_layering.py` 自动检查）：
+
+- **core/**：框架稳定边界。只依赖 `models/` 与 `utils/` 等内部模块，**禁止** import `neobot.adapters.*` 或 `neobot.plugins.*`；需要暴露给插件的能力统一经 `plugin_api` 导出。
+- **adapters/**：平台适配层。可依赖 `core/`、`models/`、`messaging/`，**禁止** import `neobot.plugins.*`；平台差异收敛在适配器或 `core/messaging`，不要写进插件。
+- **plugins/**：业务插件。只允许依赖 `neobot.plugin_api`、`neobot.models`、`neobot.plugin_support` 以及同级插件；**禁止** import `neobot.core.*` / `neobot.adapters.*`（契约检查器在加载时强制拦截）。
+- **plugin_support/**：插件公共库。仅依赖标准库与 `plugin_api`，**禁止**反向依赖 `core/`、`adapters/`、`plugins/`；用于沉淀 ffmpeg、通用 HTTP 等跨插件复用能力。
+- **core/services/**：框架级服务（如本地文件服务、合并转发投递），不放置具体业务插件逻辑。
+
+**大型插件包结构约定**：单文件插件超过约 500–600 行时拆分为包，例如：
+
+```
+plugins/my_plugin/
+  __init__.py      # 仅插件清单 plugin_manifest、@command/@on_startup 等注册与对外兼容导出
+  constants.py     # 常量 / 正则
+  state.py         # 运行期状态 / 缓存 / logger
+  config.py        # 配置读取
+  api.py           # 外部 API / I/O
+  formatting.py    # 纯格式化函数
+  scheduler.py     # 定时 / 手动流程编排
+```
+
+`__init__.py` 可重导出旧版模块级函数/常量，保证既有插件外部引用与测试兼容；处理器和生命周期钩子必须定义在 `__init__.py` 中（否则插件加载器按模块名卸载/调用钩子时会找不到）。
+
+### 4. 插件元信息
 每个插件文件都应在顶部定义 `__plugin_meta__` 字典，以供帮助系统使用。
 
 ```python
