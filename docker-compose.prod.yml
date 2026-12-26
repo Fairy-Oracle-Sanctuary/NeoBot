@@ -9,26 +9,33 @@ services:
     image: ghcr.io/fairy-oracle-sanctuary/neobot:latest
     container_name: neobot
     restart: unless-stopped
-    # host 网络：容器直接共享宿主机网络，localhost 即宿主机
-    # （NapCat/Redis/MySQL 都配在 127.0.0.1 时用这个最省事）
-    network_mode: host
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # 默认使用 bridge 隔离网络，通过 host.docker.internal 访问宿主机上的 NapCat/Redis/MySQL
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:3002:3002"
+      - "127.0.0.1:3003:3003"
     environment:
       - TZ=Asia/Shanghai
       # 你的敏感配置也可用环境变量覆盖（从上到下优先级最高），例如：
-      # - MYSQL_HOST=127.0.0.1
+      # - MYSQL_HOST=host.docker.internal
       # - MYSQL_USER=root
       # - MYSQL_PASSWORD=你的密码
-      # - REDIS_HOST=127.0.0.1
+      # - REDIS_HOST=host.docker.internal
       # - REDIS_PASSWORD=你的密码
-      # - NAPCAT_WS_URI=ws://127.0.0.1:3001
+      # - NAPCAT_WS_URI=ws://host.docker.internal:3001
       # - NAPCAT_WS_TOKEN=你的token
       # - DISCORD_TOKEN=你的token
     volumes:
       # 敏感配置：从宿主机挂载真实 config.toml（不打进镜像）
       - ./config.toml:/app/config.toml:ro
-      # 日志与运行数据持久化
+      # 日志与运行数据持久化（permissions.json 位于 src/neobot/core/data）
       - ./logs:/app/logs
-      - ./neobot-data:/app/src/neobot/data
+      - ./neobot-data:/app/src/neobot/core/data
     logging:
       driver: json-file
       options:

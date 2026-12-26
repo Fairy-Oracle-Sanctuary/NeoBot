@@ -113,6 +113,9 @@ _WATERMARK_TITLE_WORDS = [
 ]
 _FFMPEG_TIMEOUT = 300  # 1080p 全片重编码最坏情况
 
+# 限制并发 ffmpeg 媒体处理数量，避免多条视频同时转码耗尽 CPU/内存
+_MEDIA_SEMAPHORE = asyncio.Semaphore(2)
+
 
 def _random_meta_title() -> str:
     """生成随机标题（用于改变文件指纹，无身份信息）。"""
@@ -208,7 +211,12 @@ async def _watermark_video(video_url: str) -> Optional[str]:
             "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact",
             str(out_path),
         ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=_FFMPEG_TIMEOUT)
+        # 在线程中执行同步 subprocess.run，避免阻塞 asyncio 事件循环
+        async with _MEDIA_SEMAPHORE:
+            result = await asyncio.to_thread(
+                subprocess.run, cmd,
+                capture_output=True, text=True, timeout=_FFMPEG_TIMEOUT,
+            )
         if result.returncode != 0:
             logger.error(f"[TwitterParser] ffmpeg 水印处理失败: {result.stderr[-500:]}")
             return None
@@ -286,7 +294,11 @@ async def _watermark_image(image_url: str) -> Optional[str]:
             "-metadata", f"creation_time={meta_time}",
             str(out_path),
         ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        async with _MEDIA_SEMAPHORE:
+            result = await asyncio.to_thread(
+                subprocess.run, cmd,
+                capture_output=True, text=True, timeout=120,
+            )
         if result.returncode != 0:
             logger.error(f"[TwitterParser] 图片水印处理失败: {result.stderr[-300:]}")
             return None

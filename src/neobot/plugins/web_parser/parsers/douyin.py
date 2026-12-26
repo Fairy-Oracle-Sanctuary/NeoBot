@@ -219,10 +219,10 @@ class DouyinParser(BaseParser):
             Optional[Dict[str, Any]]: 视频信息字典，如果失败则返回None
         """
         try:
-            api_url = f"https://api.xinyew.cn/api/douyinjx?url={url}"
+            api_url = "https://api.xinyew.cn/api/douyinjx"
 
             session = self.get_session()
-            async with session.get(api_url, headers=self.HEADERS, timeout=aiohttp.ClientTimeout(total=15)) as response:
+            async with session.get(api_url, params={"url": url}, headers=self.HEADERS, timeout=aiohttp.ClientTimeout(total=15)) as response:
                 if response.status != 200:
                     logger.error(f"[{self.name}] xinyew API请求失败，状态码: {response.status}")
                     return None
@@ -273,10 +273,18 @@ class DouyinParser(BaseParser):
             Optional[Dict[str, Any]]: 视频信息字典，如果失败则返回None
         """
         try:
-            api_url = f"https://api.makuo.cc/api/get.video.douyin?token=MeCWQQbYm-8jsbsyoWNEug&url={url}&type=json"
+            token = (getattr(config.douyin, "makuo_token", "") or "").strip()
+            if not token:
+                logger.warning(
+                    f"[{self.name}] 未配置 douyin.makuo_token，跳过 makuo 解析通道"
+                )
+                return None
+
+            api_url = "https://api.makuo.cc/api/get.video.douyin"
+            params = {"token": token, "url": url, "type": "json"}
 
             session = self.get_session()
-            async with session.get(api_url, headers=self.HEADERS, timeout=aiohttp.ClientTimeout(total=15)) as response:
+            async with session.get(api_url, params=params, headers=self.HEADERS, timeout=aiohttp.ClientTimeout(total=15)) as response:
                 if response.status != 200:
                     logger.error(f"[{self.name}] makuo API请求失败，状态码: {response.status}")
                     return None
@@ -590,6 +598,8 @@ class DouyinParser(BaseParser):
     }
     # 静态图集轮播合成视频的固定时长(秒)：图片序列循环到该时长
     _STATIC_CLIP_SECONDS = 15
+    # 限制并发 ffmpeg 合成任务，避免多条视频同时转码耗尽 CPU/内存
+    _FFMPEG_SEMAPHORE = asyncio.Semaphore(2)
 
     @staticmethod
     def _local_url_to_path(server, local_url: str) -> Optional[os.PathLike]:
@@ -651,12 +661,14 @@ class DouyinParser(BaseParser):
                             with open(list_path, "w") as f:
                                 for p in video_paths:
                                     f.write(f"file '{p}'\n")
-                            result = subprocess.run(
-                                ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path,
-                                 "-stream_loop", "-1", "-i", str(music_path),
-                                 "-map", "0:v:0", "-map", "1:a:0",
-                                 "-c:v", "copy", "-c:a", "aac", "-shortest", str(out_path)],
-                                capture_output=True, text=True, timeout=120)
+                            async with self._FFMPEG_SEMAPHORE:
+                                result = await asyncio.to_thread(
+                                    subprocess.run,
+                                    ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path,
+                                     "-stream_loop", "-1", "-i", str(music_path),
+                                     "-map", "0:v:0", "-map", "1:a:0",
+                                     "-c:v", "copy", "-c:a", "aac", "-shortest", str(out_path)],
+                                    capture_output=True, text=True, timeout=120)
                         finally:
                             os.unlink(list_path)
                     if result is None or result.returncode != 0:
@@ -667,12 +679,14 @@ class DouyinParser(BaseParser):
                         inputs += ["-stream_loop", "-1", "-i", str(music_path)]
                         fc = "".join(f"[{i}:v]" for i in range(len(video_paths)))
                         fc += f"concat=n={len(video_paths)}:v=1:a=0[v]"
-                        result = subprocess.run(
-                            ["ffmpeg", "-y", *inputs, "-filter_complex", fc,
-                             "-map", "[v]", "-map", f"{len(video_paths)}:a",
-                             "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac",
-                             "-shortest", str(out_path)],
-                            capture_output=True, text=True, timeout=300)
+                        async with self._FFMPEG_SEMAPHORE:
+                            result = await asyncio.to_thread(
+                                subprocess.run,
+                                ["ffmpeg", "-y", *inputs, "-filter_complex", fc,
+                                 "-map", "[v]", "-map", f"{len(video_paths)}:a",
+                                 "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac",
+                                 "-shortest", str(out_path)],
+                                capture_output=True, text=True, timeout=300)
                 elif image_urls:
                     # ---- 静态图：每张 1.5s 轮播，固定 15s 总长。
                     #      两遍法：先序列→一轮轮播段，再循环段+BGM(图片序列直接
@@ -690,28 +704,34 @@ class DouyinParser(BaseParser):
                         # 图片可能为 WebP(PNG 等)但扩展名 .jpg，统一转标准 jpg
                         for i, p in enumerate(img_paths, 1):
                             conv = os.path.join(seq_dir, f"img{i}.jpg")
-                            r1 = subprocess.run(
-                                ["ffmpeg", "-y", "-i", str(p), "-frames:v", "1", "-q:v", "2", conv],
-                                capture_output=True, text=True, timeout=60)
+                            async with self._FFMPEG_SEMAPHORE:
+                                r1 = await asyncio.to_thread(
+                                    subprocess.run,
+                                    ["ffmpeg", "-y", "-i", str(p), "-frames:v", "1", "-q:v", "2", conv],
+                                    capture_output=True, text=True, timeout=60)
                             if r1.returncode != 0 or not os.path.exists(conv):
                                 raise RuntimeError(f"图片转码失败: {r1.stderr[-200:]}")
                         # 第一遍：序列 → 一轮轮播段（framerate 2/3 = 每帧 1.5s）
-                        r2 = subprocess.run(
-                            ["ffmpeg", "-y", "-framerate", "2/3", "-pattern_type", "sequence",
-                             "-start_number", "1", "-i", os.path.join(seq_dir, "img%d.jpg"),
-                             "-c:v", "libx264", "-preset", "veryfast", seg_path],
-                            capture_output=True, text=True, timeout=120)
+                        async with self._FFMPEG_SEMAPHORE:
+                            r2 = await asyncio.to_thread(
+                                subprocess.run,
+                                ["ffmpeg", "-y", "-framerate", "2/3", "-pattern_type", "sequence",
+                                 "-start_number", "1", "-i", os.path.join(seq_dir, "img%d.jpg"),
+                                 "-c:v", "libx264", "-preset", "veryfast", seg_path],
+                                capture_output=True, text=True, timeout=120)
                         if r2.returncode != 0:
                             raise RuntimeError(f"轮播段生成失败: {r2.stderr[-200:]}")
                         # 第二遍：循环轮播段 + BGM → 固定 15s
-                        result = subprocess.run(
-                            ["ffmpeg", "-y",
-                             "-stream_loop", "-1", "-i", seg_path,
-                             "-stream_loop", "-1", "-i", str(music_path),
-                             "-map", "0:v:0", "-map", "1:a:0",
-                             "-c:v", "copy", "-c:a", "aac",
-                             "-t", str(self._STATIC_CLIP_SECONDS), str(out_path)],
-                            capture_output=True, text=True, timeout=120)
+                        async with self._FFMPEG_SEMAPHORE:
+                            result = await asyncio.to_thread(
+                                subprocess.run,
+                                ["ffmpeg", "-y",
+                                 "-stream_loop", "-1", "-i", seg_path,
+                                 "-stream_loop", "-1", "-i", str(music_path),
+                                 "-map", "0:v:0", "-map", "1:a:0",
+                                 "-c:v", "copy", "-c:a", "aac",
+                                 "-t", str(self._STATIC_CLIP_SECONDS), str(out_path)],
+                                capture_output=True, text=True, timeout=120)
                     finally:
                         shutil.rmtree(seq_dir, ignore_errors=True)
                 else:

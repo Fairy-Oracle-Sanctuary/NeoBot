@@ -14,12 +14,16 @@ logger = ModuleLogger("MessageBus")
 
 Handler = Callable[[PlatformMessage], Awaitable[None]]
 
+# 单个订阅者最长处理时间，防止慢/挂起订阅者无限占用消息分发
+DEFAULT_HANDLER_TIMEOUT = 30.0
+
 
 class MessageBus:
-    def __init__(self):
+    def __init__(self, handler_timeout: float = DEFAULT_HANDLER_TIMEOUT):
         self._incoming: Dict[str, List[Handler]] = {}
         self._outgoing: List[Handler] = []
         self._lock = asyncio.Lock()
+        self.handler_timeout = handler_timeout
 
     def on_incoming(self, platform: str = "", key: str = None) -> Callable[[Handler], Handler]:
         """订阅某平台（或全部平台）的入站消息。
@@ -58,23 +62,30 @@ class MessageBus:
 
         return decorator
 
+    async def _run_handler(self, handler: Handler, msg: PlatformMessage) -> None:
+        """执行单个订阅者：独立超时 + 异常隔离，互不影响。"""
+        name = getattr(handler, "__name__", repr(handler))
+        try:
+            await asyncio.wait_for(handler(msg), timeout=self.handler_timeout)
+        except asyncio.TimeoutError:
+            logger.error(f"消息总线订阅者处理超时({self.handler_timeout}s): {name}")
+        except Exception as e:
+            logger.error(f"消息总线订阅者异常({name}): {type(e).__name__}: {e}")
+
     async def publish_incoming(self, msg: PlatformMessage) -> None:
-        """发布入站消息（错误隔离，单个订阅者失败不影响其他）。"""
+        """并发发布入站消息（错误与超时隔离，单个慢订阅者不阻塞其他订阅者）。"""
         handlers = list(self._incoming.get("", []))
         handlers += list(self._incoming.get(msg.platform, []))
-        for handler in handlers:
-            try:
-                await handler(msg)
-            except Exception as e:
-                logger.error(f"消息总线订阅者异常: {type(e).__name__}: {e}")
+        if not handlers:
+            return
+        await asyncio.gather(*(self._run_handler(h, msg) for h in handlers))
 
     async def publish_outgoing(self, msg: PlatformMessage) -> None:
-        """发布出站发送通知。"""
-        for handler in list(self._outgoing):
-            try:
-                await handler(msg)
-            except Exception as e:
-                logger.error(f"出站订阅者异常: {type(e).__name__}: {e}")
+        """并发发布出站发送通知（错误与超时隔离）。"""
+        handlers = list(self._outgoing)
+        if not handlers:
+            return
+        await asyncio.gather(*(self._run_handler(h, msg) for h in handlers))
 
 
 message_bus = MessageBus()

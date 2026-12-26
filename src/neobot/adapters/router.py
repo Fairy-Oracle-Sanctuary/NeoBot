@@ -14,7 +14,9 @@
 """
 import base64
 import io
+import os
 import re
+import tempfile
 import traceback
 from typing import Union, List, Any, Optional, Dict
 
@@ -46,13 +48,54 @@ def _parse_cq_params(params_str: str) -> Dict[str, str]:
     return params
 
 
-def _resolve_file_to_discord_file(file_url: Any, seg_type: str) -> Optional['discord.File']:
+def _get_allowed_local_dirs() -> List[str]:
+    """返回允许路由读取本地文件的受控白名单目录（均为 realpath）。"""
+    dirs = [os.path.realpath(os.path.join(tempfile.gettempdir(), "neobot_images"))]
+    try:
+        from neobot.core.services.local_file_server import get_local_file_server
+
+        server = get_local_file_server()
+        if server is not None and getattr(server, "download_dir", None):
+            dirs.append(os.path.realpath(str(server.download_dir)))
+    except Exception:
+        pass
+    return dirs
+
+
+def _is_safe_local_file(path_str: str) -> bool:
+    """校验本地路径是否为白名单目录内的普通文件（防止任意文件读取与符号链接穿越）。"""
+    if not path_str or "\x00" in path_str:
+        return False
+    if path_str.startswith("file://"):
+        return False
+    try:
+        resolved = os.path.realpath(path_str)
+    except (OSError, ValueError):
+        return False
+    if not os.path.isfile(resolved):
+        return False
+    for allowed_dir in _get_allowed_local_dirs():
+        try:
+            if os.path.commonpath([resolved, allowed_dir]) == allowed_dir:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _resolve_file_to_discord_file(
+    file_url: Any,
+    seg_type: str,
+    *,
+    allow_local_path: bool = False,
+) -> Optional['discord.File']:
     """
     将 OneBot 文件 URL/路径/base64 解析为 discord.File。
 
     Args:
-        file_url: 文件标识（http(s) URL / base64:// / data:... / 本地路径 / bytes）
+        file_url: 文件标识（http(s) URL / base64:// / data:... / 受控本地路径 / bytes）
         seg_type: 消息段类型（image / video / record）
+        allow_local_path: 是否允许读取受控白名单目录内的本地文件（来自 CQ 文本的输入必须为 False）
 
     Returns:
         discord.File 实例；当输入为 http URL 或解析失败时返回 None（由调用方决定如何处理 URL）
@@ -90,17 +133,30 @@ def _resolve_file_to_discord_file(file_url: Any, seg_type: str) -> Optional['dis
             logger.error(f"解析 Base64 文件失败: {e}")
             return None
 
-    # 本地文件路径
+    # 本地文件路径：仅在显式允许且位于受控白名单目录内时才允许读取
+    if not allow_local_path or not _is_safe_local_file(url_str):
+        logger.warning(f"已拦截非法的本地文件读取请求: {url_str[:200]}")
+        return None
+
     try:
-        return discord.File(url_str)
+        return discord.File(os.path.realpath(url_str))
     except Exception as e:
         logger.error(f"无法读取本地文件 {url_str}: {e}")
         return None
 
 
-def _append_text_with_file(content: str, file_url: Any, seg_type: str, files: list) -> str:
+def _append_text_with_file(
+    content: str,
+    file_url: Any,
+    seg_type: str,
+    files: list,
+    *,
+    allow_local_path: bool = False,
+) -> str:
     """处理一段文件 URL：能转成 discord.File 就追加到 files，否则作为链接追加到 content。"""
-    disc_file = _resolve_file_to_discord_file(file_url, seg_type)
+    disc_file = _resolve_file_to_discord_file(
+        file_url, seg_type, allow_local_path=allow_local_path
+    )
     if disc_file is not None:
         files.append(disc_file)
         return content
@@ -160,7 +216,9 @@ def _render_segment_to_content(
     if seg_type in ("image", "video", "record"):
         file_url = seg_data.get("url") or seg_data.get("file")
         if file_url:
-            return _append_text_with_file(content, file_url, seg_type, files)
+            return _append_text_with_file(
+                content, file_url, seg_type, files, allow_local_path=True
+            )
         return content
     if seg_type == "face":
         return content + f"[表情:{seg_data.get('id')}]"
@@ -250,7 +308,9 @@ class DiscordBotWrapper:
                             elif seg_type in ("image", "video", "record"):
                                 file_url = seg_data.get("url") or seg_data.get("file")
                                 if file_url:
-                                    content = _append_text_with_file(content, file_url, seg_type, files)
+                                    content = _append_text_with_file(
+                                        content, file_url, seg_type, files, allow_local_path=True
+                                    )
                             elif seg_type == "face":
                                 content += f"[表情:{seg_data.get('id')}]"
                             elif seg_type == "at":

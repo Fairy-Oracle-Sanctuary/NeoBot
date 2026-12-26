@@ -160,6 +160,9 @@ ca/
 
 # Data directory (may contain sensitive data)
 /src/neobot/data/*
+/src/neobot/core/data/permissions.json
+/src/neobot/core/data/permissions.json.*
+/src/neobot/core/data/admin.json
 
 # IDE
 .vscode/

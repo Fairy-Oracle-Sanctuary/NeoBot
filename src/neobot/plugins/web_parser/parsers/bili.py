@@ -25,6 +25,8 @@ BILI_API_AVAILABLE = True
 
 # ffmpeg 可用性标志
 FFMPEG_AVAILABLE = False
+# 限制并发 ffmpeg 合并任务，避免多条视频同时转码耗尽 CPU/内存
+_FFMPEG_SEMAPHORE = asyncio.Semaphore(2)
 try:
     subprocess.run(['ffmpeg', '-version'], capture_output=True, check=True)
     FFMPEG_AVAILABLE = True
@@ -580,7 +582,12 @@ class BiliParser(BaseParser):
             
             logger.debug(f"[{self.name}] ffmpeg命令: {' '.join(ffmpeg_cmd)}")
             
-            result = subprocess.run(ffmpeg_cmd, capture_output=True, text=True)
+            # 在线程中执行同步 subprocess.run，避免阻塞 asyncio 事件循环
+            async with _FFMPEG_SEMAPHORE:
+                result = await asyncio.to_thread(
+                    subprocess.run, ffmpeg_cmd,
+                    capture_output=True, text=True, timeout=300,
+                )
             
             # 详细记录ffmpeg输出
             if result.stdout:
@@ -636,7 +643,7 @@ class BiliParser(BaseParser):
                 logger.success(f"[{self.name}] 合并后的视频已上传到本地服务器: {merged_url}")
                 return merged_url
             
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, OSError, subprocess.CalledProcessError) as e:
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, OSError, subprocess.SubprocessError) as e:
             logger.error(f"[{self.name}] 合并音视频失败: {type(e).__name__}: {e}")
         
         return None

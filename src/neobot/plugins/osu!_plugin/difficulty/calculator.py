@@ -4,6 +4,8 @@ from typing import Optional
 
 from ..ts_oma.node_bridge import (
     run_mixed_estimator,
+    run_mixed_estimator_async,
+    NodeEstimatorResult,
     SimpleAnalysis,
     SimpleEstimator,
     SimpleInterlude,
@@ -29,8 +31,7 @@ def _mode_tag_from_ln_ratio(ln_ratio: float) -> str:
     return "Mix"
 
 
-def calculate_difficulty(osu_text: str, speed_rate: float = 1.0) -> DifficultyResult:
-    result = run_mixed_estimator(osu_text, speed_rate=speed_rate)
+def _build_difficulty_result(result: NodeEstimatorResult, speed_rate: float) -> DifficultyResult:
     if result.error:
         return DifficultyResult(
             error=f"难度计算出错: {result.error}",
@@ -61,6 +62,17 @@ def calculate_difficulty(osu_text: str, speed_rate: float = 1.0) -> DifficultyRe
     )
 
     return DifficultyResult(analysis=analysis, speed_rate=speed_rate)
+
+
+def calculate_difficulty(osu_text: str, speed_rate: float = 1.0) -> DifficultyResult:
+    """同步计算难度（仅供同步调用方使用；异步链路请使用 calculate_difficulty_async）。"""
+    return _build_difficulty_result(run_mixed_estimator(osu_text, speed_rate=speed_rate), speed_rate)
+
+
+async def calculate_difficulty_async(osu_text: str, speed_rate: float = 1.0) -> DifficultyResult:
+    """异步计算难度，将 Node 子进程放到工作线程，避免阻塞事件循环。"""
+    result = await run_mixed_estimator_async(osu_text, speed_rate=speed_rate)
+    return _build_difficulty_result(result, speed_rate)
 
 
 DIFFICULTY_HELP = """📊 难度查询帮助

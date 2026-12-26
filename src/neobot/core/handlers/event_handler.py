@@ -372,15 +372,18 @@ class MessageHandler(BaseHandler):
         func = command_info["func"]
         permission = command_info.get("permission")
         override_check = command_info.get("override_permission_check", False)
-        if permission and not override_check:
-            granted = await permission_manager.check_permission(ctx.user_id, permission)
-            if not granted:
-                permission_name = permission.name if isinstance(permission, Permission) else permission
-                template = global_config.bot.permission_denied_message
-                await ctx.reply(template.format(permission_name=permission_name))
-                return
 
-        await self._run_handler(func, ctx.bot, ctx, args=args, permission_granted=True)
+        permission_granted = True
+        if permission:
+            permission_granted = await permission_manager.check_permission(ctx.user_id, permission)
+
+        if not permission_granted and not override_check:
+            permission_name = permission.name if isinstance(permission, Permission) else permission
+            template = global_config.bot.permission_denied_message
+            await ctx.reply(template.format(permission_name=permission_name))
+            return
+
+        await self._run_handler(func, ctx.bot, ctx, args=args, permission_granted=permission_granted)
 
     def _known_command_names(self, platform: str) -> List[str]:
         names = set(self.commands)

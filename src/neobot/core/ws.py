@@ -39,6 +39,10 @@ class WS:
     WebSocket 客户端，负责与 OneBot v11 实现进行底层通信。
     """
 
+    # 事件处理并发上限与待处理任务上限（背压保护，防止突发消息耗尽内存/任务）
+    _MAX_CONCURRENT_EVENTS = 32
+    _MAX_PENDING_EVENTS = 256
+
     def __init__(self, code_executor: Optional[CodeExecutor] = None) -> None:
         """
         初始化 WebSocket 客户端。
@@ -65,9 +69,16 @@ class WS:
 
         # 后台任务集合：跟踪 fire-and-forget 任务，断线/关闭时统一取消，避免僵尸任务累积
         self._background_tasks: set = set()
+        # 事件处理并发信号量（延迟创建，避免在无事件循环时绑定）
+        self._event_semaphore: Optional[asyncio.Semaphore] = None
 
         # 创建模块专用日志记录器
         self.logger = ModuleLogger("WebSocket")
+
+    def _get_event_semaphore(self) -> asyncio.Semaphore:
+        if self._event_semaphore is None:
+            self._event_semaphore = asyncio.Semaphore(self._MAX_CONCURRENT_EVENTS)
+        return self._event_semaphore
 
     def _spawn_task(self, coro) -> asyncio.Task:
         """创建后台任务并登记引用，任务完成后自动移除（避免僵尸任务累积）。"""
@@ -199,8 +210,15 @@ class WS:
                 # 2. 处理上报事件
                 # 如果消息中包含 post_type 字段，说明是 OneBot 上报的事件
                 if "post_type" in data:
-                    # 使用 _spawn_task 异步执行并登记引用，避免阻塞接收循环且防止僵尸任务累积
-                    self._spawn_task(self.on_event(data))
+                    # 背压保护：待处理任务达到上限时丢弃新事件，避免任务无界增长
+                    if len(self._background_tasks) >= self._MAX_PENDING_EVENTS:
+                        self.logger.warning(
+                            f"事件待处理队列已满({self._MAX_PENDING_EVENTS})，丢弃上报事件 "
+                            f"post_type={data.get('post_type')}"
+                        )
+                        continue
+                    # 并发信号量限制同时处理的事件数量，避免慢处理器拖垮接收循环
+                    self._spawn_task(self._handle_event_guarded(data))
 
             except orjson.JSONDecodeError as e:
                 error = WebSocketError(
@@ -220,6 +238,11 @@ class WS:
                 )
                 self.logger.exception(f"解析消息异常: {error.message}")
                 self.logger.log_custom_exception(error)
+
+    async def _handle_event_guarded(self, event_data: Dict[str, Any]) -> None:
+        """在并发信号量保护下处理入站事件。"""
+        async with self._get_event_semaphore():
+            await self.on_event(event_data)
 
     async def on_event(self, event_data: Dict[str, Any]) -> None:
         """

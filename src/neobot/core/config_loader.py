@@ -147,6 +147,8 @@ class Config:
             mysql_config['user'] = env_loader.get('MYSQL_USER', mysql_config.get('user', 'root'))
             mysql_config['password'] = env_loader.get('MYSQL_PASSWORD', mysql_config.get('password', ''))
             mysql_config['db'] = env_loader.get('MYSQL_DB', mysql_config.get('db', 'neobot'))
+            mysql_config['ssl'] = env_loader.get_bool('MYSQL_SSL', mysql_config.get('ssl', False))
+            mysql_config['ssl_ca'] = env_loader.get('MYSQL_SSL_CA', mysql_config.get('ssl_ca'))
         
         # Redis 配置
         if 'redis' in raw_config:
@@ -156,6 +158,12 @@ class Config:
             redis_config['db'] = env_loader.get_int('REDIS_DB', redis_config.get('db', 0))
             redis_config['password'] = env_loader.get('REDIS_PASSWORD', redis_config.get('password', ''))
             redis_config['signing_secret'] = env_loader.get('REDIS_SIGNING_SECRET', redis_config.get('signing_secret', ''))
+            redis_config['ssl'] = env_loader.get_bool('REDIS_SSL', redis_config.get('ssl', False))
+            redis_config['ssl_ca_certs'] = env_loader.get('REDIS_SSL_CA_CERTS', redis_config.get('ssl_ca_certs'))
+            redis_config['allow_unsigned_pubsub'] = env_loader.get_bool(
+                'REDIS_ALLOW_UNSIGNED_PUBSUB',
+                redis_config.get('allow_unsigned_pubsub', False),
+            )
         
         # NapCat WebSocket 配置
         if 'napcat_ws' in raw_config:
@@ -182,6 +190,7 @@ class Config:
             douyin_config = raw_config['douyin']
             douyin_config['api_key'] = env_loader.get('DOUYIN_API_KEY', douyin_config.get('api_key', ''))
             douyin_config['qzqi_api_key'] = env_loader.get('DOUYIN_QZQI_APIKEY', douyin_config.get('qzqi_api_key', ''))
+            douyin_config['makuo_token'] = env_loader.get('DOUYIN_MAKUO_TOKEN', douyin_config.get('makuo_token', ''))
         
         # Docker 配置
         if 'docker' in raw_config:
@@ -209,8 +218,8 @@ class Config:
         if 'logging' in raw_config or env_loader.get('LOG_RETENTION_DAYS'):
             log_config = raw_config.setdefault('logging', {})
             if 'logging' in raw_config:
-                log_config['level'] = env_loader.get('LOG_LEVEL', log_config.get('level', 'DEBUG'))
-                log_config['file_level'] = env_loader.get('LOG_FILE_LEVEL', log_config.get('file_level', 'DEBUG'))
+                log_config['level'] = env_loader.get('LOG_LEVEL', log_config.get('level', 'INFO'))
+                log_config['file_level'] = env_loader.get('LOG_FILE_LEVEL', log_config.get('file_level', 'INFO'))
                 log_config['console_level'] = env_loader.get('LOG_CONSOLE_LEVEL', log_config.get('console_level', 'INFO'))
             raw_days = env_loader.get('LOG_RETENTION_DAYS')
             if raw_days:

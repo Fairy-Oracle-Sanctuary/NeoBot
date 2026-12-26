@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import re
 from typing import Any, Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 import aiohttp
 from cachetools import TTLCache
 
-from neobot.plugin_api import MessageSegment, ModuleLogger, define_plugin, global_config, platform_command, platform_message
+from neobot.plugin_api import MessageSegment, ModuleLogger, define_plugin, global_config, input_validator, platform_command, platform_message
 
 logger = ModuleLogger("Music")
 
@@ -256,18 +256,36 @@ async def resolve_song_url(song_id) -> str | None:
 
 
 async def _looks_like_audio(url: str, timeout: int) -> bool:
+    if not input_validator.validate_http_url(url, fail_closed_on_dns_error=True):
+        logger.warning(f"[点歌] 拒绝不安全的音频直链: {url[:120]}")
+        return False
     try:
         session = get_session(timeout)
-        async with session.get(url, headers={"Range": "bytes=0-1"}, allow_redirects=True) as response:
-            if response.status not in (200, 206):
-                return False
-            ctype = (response.headers.get("Content-Type") or "").lower()
-            if "text/html" in ctype or "application/json" in ctype:
-                return False
-            if any(token in ctype for token in ("audio", "octet-stream", "video", "mpeg")):
-                return True
-            final = str(response.url).split("?")[0].lower()
-            return final.endswith((".mp3", ".flac", ".m4a", ".aac", ".ogg"))
+        current_url = url
+        max_redirects = 5
+        for _ in range(max_redirects + 1):
+            async with session.get(current_url, headers={"Range": "bytes=0-1"}, allow_redirects=False) as response:
+                if response.status in (301, 302, 303, 307, 308):
+                    location = response.headers.get("Location")
+                    if not location:
+                        return False
+                    next_url = urljoin(current_url, location)
+                    if not input_validator.validate_http_url(next_url, fail_closed_on_dns_error=True):
+                        logger.warning(f"[点歌] 拒绝重定向到不安全地址: {next_url[:120]}")
+                        return False
+                    current_url = next_url
+                    continue
+                if response.status not in (200, 206):
+                    return False
+                ctype = (response.headers.get("Content-Type") or "").lower()
+                if "text/html" in ctype or "application/json" in ctype:
+                    return False
+                if any(token in ctype for token in ("audio", "octet-stream", "video", "mpeg")):
+                    return True
+                final = str(response.url).split("?")[0].lower()
+                return final.endswith((".mp3", ".flac", ".m4a", ".aac", ".ogg"))
+        logger.warning(f"[点歌] 音频直链重定向次数超过上限: {url[:120]}")
+        return False
     except Exception as exc:
         logger.warning(f"[点歌] 直链检查失败: {type(exc).__name__}: {exc}")
         return False

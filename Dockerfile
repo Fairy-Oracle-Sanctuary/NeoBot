@@ -2,11 +2,12 @@
 # 基础镜像使用 Python 3.11（代码使用了 tomllib，需要 3.11+）
 FROM python:3.11-slim
 
-# 环境变量：时区、UTF-8、日志即时输出
+# 环境变量：时区、UTF-8、日志即时输出、Playwright 浏览器共享路径（供非 root 用户访问）
 ENV TZ=Asia/Shanghai \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    LANG=C.UTF-8
+    LANG=C.UTF-8 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # 系统依赖：
 #   - ffmpeg        B站解析器 / 希腊字母插件 视频图片处理
@@ -37,12 +38,18 @@ COPY main.py cli.py config.example.toml ./
 COPY src ./src
 COPY scripts ./scripts
 
-# 运行期需要的数据目录（admin.json / permissions.json 会被运行时写入）
-RUN mkdir -p logs /app/src/neobot/data
+# 运行期需要的数据目录（permissions.json 会被运行时写入）与非 root 运行用户
+RUN groupadd -g 10001 neobot \
+    && useradd -u 10001 -g 10001 -m -s /usr/sbin/nologin neobot \
+    && mkdir -p /app/logs /app/src/neobot/core/data \
+    && chown -R neobot:neobot /app /ms-playwright
 ARG COMMIT_SHA=unknown
 RUN echo "${COMMIT_SHA}" > /app/commit-sha \
-    && echo "${COMMIT_SHA}" > /app/versions
+    && echo "${COMMIT_SHA}" > /app/versions \
+    && chown neobot:neobot /app/commit-sha /app/versions
 # 反向 WebSocket 3002 / 本地文件服务器 3003
 EXPOSE 3002 3003
+
+USER 10001:10001
 
 CMD ["python", "main.py"]

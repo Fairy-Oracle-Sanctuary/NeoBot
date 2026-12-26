@@ -37,17 +37,23 @@ class RedisManager(Singleton):
             port = redis_config.port
             db = redis_config.db
             password = redis_config.password
+            use_ssl = bool(getattr(redis_config, "ssl", False))
+            ssl_ca_certs = getattr(redis_config, "ssl_ca_certs", None) or None
             
-            logger.info(f"正在尝试连接 Redis: {host}:{port}, DB: {db}")
+            logger.info(f"正在尝试连接 Redis: {host}:{port}, DB: {db}, TLS: {use_ssl}")
 
-            client = redis.Redis(
-                host=host,
-                port=port,
-                db=db,
-                password=password,
-                decode_responses=True,
-                ssl=False
-            )
+            conn_kwargs = {
+                "host": host,
+                "port": port,
+                "db": db,
+                "password": password,
+                "decode_responses": True,
+                "ssl": use_ssl,
+            }
+            if use_ssl and ssl_ca_certs:
+                conn_kwargs["ssl_ca_certs"] = ssl_ca_certs
+
+            client = redis.Redis(**conn_kwargs)
             if await client.ping():
                 self._redis = client
                 logger.success("Redis 连接成功！")
@@ -104,11 +110,19 @@ class RedisManager(Singleton):
         global _warned_no_signing_secret
         secret = self.signing_secret
         if not secret:
-            # 未配置密钥：仅接受无签名消息以兼容旧部署，并给出一次性提示
+            allow_unsigned = bool(getattr(getattr(config, "redis", None), "allow_unsigned_pubsub", False))
+            if allow_unsigned:
+                if not _warned_no_signing_secret:
+                    _warned_no_signing_secret = True
+                    logger.warning("[Redis] 未配置 pubsub 签名密钥，但已显式启用 allow_unsigned_pubsub，跳过签名校验")
+                return not bool(signature)
             if not _warned_no_signing_secret:
                 _warned_no_signing_secret = True
-                logger.warning("[Redis] 未配置 pubsub 签名密钥，广播/跨平台消息未做签名校验（建议设置 redis.signing_secret）")
-            return True
+                logger.error(
+                    "[Redis] 未配置 pubsub 签名密钥，已拒绝处理未验签消息"
+                    "（请设置 redis.signing_secret 或 redis.password；仅兼容旧无密码环境时可显式设置 redis.allow_unsigned_pubsub=true）"
+                )
+            return False
         if not signature:
             logger.warning("[Redis] 收到未签名的 pubsub 消息，拒绝处理")
             return False

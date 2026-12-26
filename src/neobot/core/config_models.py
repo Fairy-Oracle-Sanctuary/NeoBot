@@ -173,6 +173,9 @@ class RedisModel(BaseModel):
     db: int
     password: str
     signing_secret: str = ""  # pubsub 消息 HMAC 签名密钥；留空则回退到 password
+    ssl: bool = False  # 是否启用 Redis TLS 加密连接
+    ssl_ca_certs: Optional[str] = None  # 可选：自定义 CA 证书路径
+    allow_unsigned_pubsub: bool = False  # 未配置签名密钥时默认拒绝 pubsub 消息（fail-closed）
 
 
 class MySQLModel(BaseModel):
@@ -185,6 +188,8 @@ class MySQLModel(BaseModel):
     password: str
     db: str
     charset: str = "utf8mb4"
+    ssl: bool = False  # 是否启用 MySQL TLS 加密连接
+    ssl_ca: Optional[str] = None  # 可选：自定义 CA 证书路径
     
 
 
@@ -277,6 +282,7 @@ class DouyinModel(BaseModel):
     """
     api_key: str = ""  # douyin2api 服务密钥（https://dy-api.d1ck.top），留空则跳过该解析通道
     qzqi_api_key: str = ""  # 远梦API（https://api.qzqi.com）DouYinVideo 接口密钥，留空则跳过该解析通道
+    makuo_token: str = ""  # makuo API（https://api.makuo.cc）接口令牌，留空则跳过该解析通道
 
 
 class JinmanModel(BaseModel):
@@ -369,8 +375,8 @@ class LoggingModel(BaseModel):
     """
     对应 `config.toml` 中的 `[logging]` 配置块。
     """
-    level: str = "DEBUG"
-    file_level: str = "DEBUG"
+    level: str = "INFO"
+    file_level: str = "INFO"
     console_level: str = "INFO"
     # 日志文件保留天数，超过后由 loguru 自动删除
     retention_days: int = 7

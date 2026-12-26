@@ -6,14 +6,13 @@
 #   3. 停止:        docker compose down
 #
 # 网络模式说明：
-#   项目的外部依赖（NapCat WS、Redis、MySQL、mcc-service、代理）均配置在
-#   config.toml 的 localhost/127.0.0.1。使用 host 网络模式可直接复用现有
-#   config.toml，无需修改任何地址。
-#
-# 如需改用 bridge 网络连接宿主机服务，可在 environment 中用环境变量覆盖：
-#   NAPCAT_WS_URI=ws://<宿主机IP>:3001
-#   REDIS_HOST=<宿主机IP> / REDIS_PASSWORD=...
-#   MYSQL_HOST=<宿主机IP> / MYSQL_PASSWORD=...
+#   默认使用 bridge 隔离网络，通过 extra_hosts 注入 host.docker.internal 访问宿主机服务，
+#   并在 ports 中仅绑定 127.0.0.1（避免将内部端口暴露到公网网卡）。
+#   宿主机上的 NapCat / Redis / MySQL 请在 config.toml 或 environment 中指向 host.docker.internal：
+#     NAPCAT_WS_URI=ws://host.docker.internal:3001
+#     REDIS_HOST=host.docker.internal / REDIS_PASSWORD=...
+#     MYSQL_HOST=host.docker.internal / MYSQL_PASSWORD=...
+#     LOCAL_FILE_SERVER_BASE_URL=http://host.docker.internal:3003
 #   （config_loader 支持的环境变量清单见 src/neobot/core/config_loader.py）
 
 services:
@@ -22,17 +21,24 @@ services:
     image: neobot:latest
     container_name: neobot
     restart: unless-stopped
-    # host 网络模式：容器直接共享宿主机网络，localhost 即宿主机
-    network_mode: host
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:3002:3002"
+      - "127.0.0.1:3003:3003"
     environment:
       # 时区
       - TZ=Asia/Shanghai
     volumes:
       # 敏感配置（token/密码），从宿主机挂载，不打进镜像
       - ./config.toml:/app/config.toml:ro
-      # 日志与运行时数据持久化
+      # 日志与运行时数据持久化（permissions.json 位于 src/neobot/core/data）
       - ./logs:/app/logs
-      - ./src/neobot/data:/app/src/neobot/data
+      - ./src/neobot/core/data:/app/src/neobot/core/data
       # 不要挂载 docker.sock。[code_py] 默认关闭，生产上也没有 python-sandbox 镜像。
     logging:
       driver: json-file

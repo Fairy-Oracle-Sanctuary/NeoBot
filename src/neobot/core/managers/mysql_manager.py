@@ -1,3 +1,5 @@
+import ssl
+
 import aiomysql
 from ..config_loader import global_config as config
 from ..utils.logger import logger
@@ -29,6 +31,9 @@ class MySQLManager(Singleton):
                 password = mysql_config.password
                 db = mysql_config.db
                 charset = mysql_config.charset
+                use_ssl = bool(getattr(mysql_config, "ssl", False))
+                ssl_ca = getattr(mysql_config, "ssl_ca", None) or None
+                ssl_ctx = ssl.create_default_context(cafile=ssl_ca) if use_ssl else None
 
                 # 空密码加固：明确警告，防止弱凭证配置被忽视
                 if not password:
@@ -37,19 +42,23 @@ class MySQLManager(Singleton):
                         "存在被未授权访问的风险，建议为 MySQL 设置强密码并限制访问来源"
                     )
 
-                logger.info(f"正在尝试连接 MySQL: {host}:{port}, DB: {db}")
+                logger.info(f"正在尝试连接 MySQL: {host}:{port}, DB: {db}, TLS: {use_ssl}")
 
-                self._pool = await aiomysql.create_pool(
-                    host=host,
-                    port=port,
-                    user=user,
-                    password=password,
-                    db=db,
-                    charset=charset,
-                    autocommit=False,
-                    maxsize=10,
-                    minsize=1
-                )
+                pool_kwargs = {
+                    "host": host,
+                    "port": port,
+                    "user": user,
+                    "password": password,
+                    "db": db,
+                    "charset": charset,
+                    "autocommit": False,
+                    "maxsize": 10,
+                    "minsize": 1,
+                }
+                if ssl_ctx is not None:
+                    pool_kwargs["ssl"] = ssl_ctx
+
+                self._pool = await aiomysql.create_pool(**pool_kwargs)
 
                 async with self._pool.acquire() as conn:
                     async with conn.cursor() as cur:

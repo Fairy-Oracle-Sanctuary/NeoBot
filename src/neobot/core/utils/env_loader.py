@@ -4,6 +4,7 @@
 负责从环境变量加载敏感配置，支持 .env 文件和环境变量。
 """
 import os
+import stat
 from pathlib import Path
 from typing import Optional
 from dotenv import load_dotenv
@@ -27,6 +28,23 @@ class EnvLoader:
         self.logger = ModuleLogger("EnvLoader")
         self._loaded = False
         
+    def _check_file_permissions(self) -> None:
+        """检查 .env 文件权限，防止其他用户读取或篡改敏感凭据。"""
+        if os.name == "nt" or not self.env_file.exists():
+            return
+        try:
+            mode = self.env_file.stat().st_mode
+            if mode & stat.S_IWOTH:
+                self.logger.error(
+                    f"环境变量文件 {self.env_file} 其他用户可写，存在严重安全风险！建议使用: chmod 600 {self.env_file}"
+                )
+            elif mode & stat.S_IROTH:
+                self.logger.warning(
+                    f"环境变量文件 {self.env_file} 其他用户可读，存在敏感信息泄露风险，建议使用: chmod 600 {self.env_file}"
+                )
+        except Exception as e:
+            self.logger.warning(f"检查 {self.env_file} 文件权限失败: {e}")
+
     def load(self) -> bool:
         """
         加载环境变量
@@ -40,6 +58,7 @@ class EnvLoader:
         try:
             # 尝试从 .env 文件加载
             if self.env_file.exists():
+                self._check_file_permissions()
                 load_dotenv(self.env_file)
                 self.logger.info(f"已从 {self.env_file} 加载环境变量")
             else:

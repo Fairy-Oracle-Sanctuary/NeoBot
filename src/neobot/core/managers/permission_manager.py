@@ -4,10 +4,13 @@
 该模块负责管理用户权限，支持 admin、op、user 三个权限级别。
 以 permissions.json 文件作为主要数据源，Redis 用于加速访问。
 """
+import asyncio
 import orjson
 import os
 import json
-from typing import Dict, Set
+import tempfile
+from contextlib import contextmanager
+from typing import Callable, Dict, Set, Tuple
 
 from ..utils.logger import logger
 from ..utils.singleton import Singleton
@@ -47,16 +50,106 @@ class PermissionManager(Singleton):
         )
         
         os.makedirs(os.path.dirname(self.data_file), exist_ok=True)
-        
-        # 如果文件不存在，创建默认文件
-        if not os.path.exists(self.data_file):
-            default_data = {"users": {}}
-            with open(self.data_file, "w", encoding="utf-8") as f:
-                f.write(json.dumps(default_data, indent=2, ensure_ascii=False))
-            logger.info(f"已创建默认权限文件: {self.data_file}")
-        
+        # 进程内串行化所有写操作，避免并发管理命令读改写互相覆盖
+        self._lock: asyncio.Lock | None = None
+        # legacy 测试兼容字段
+        self._data: Dict[str, Dict] = {"users": {}}
+
+        # 文件不存在时视为空权限集，首次写入时再以 0600 权限创建，
+        # 避免模块导入阶段在仓库/工作目录产生空权限文件。
+        if os.path.exists(self.data_file):
+            # 收缩已有权限文件的权限，防止管理员账号等敏感信息被同机其他用户读取
+            try:
+                os.chmod(self.data_file, 0o600)
+            except OSError as e:
+                logger.warning(f"无法收紧权限文件权限 {self.data_file}: {e}")
+
         logger.info("权限管理器初始化完成")
         super().__init__()
+
+    def _get_lock(self) -> asyncio.Lock:
+        """延迟创建 asyncio.Lock，避免在无事件循环的导入/测试阶段绑定错误循环。"""
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        return self._lock
+
+    @contextmanager
+    def _file_lock(self):
+        """跨进程文件锁（POSIX），与进程内 asyncio.Lock 组合保护读改写。"""
+        lock_path = self.data_file + ".lock"
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        locked = False
+        try:
+            try:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                locked = True
+            except (ImportError, OSError):
+                # 非 POSIX 平台退化为进程内锁
+                pass
+            yield
+        finally:
+            if locked:
+                try:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except (ImportError, OSError):
+                    pass
+            os.close(fd)
+
+    def _atomic_write_json(self, data: Dict) -> None:
+        """原子写入权限文件：临时文件 0600 → fsync → rename → 再次收敛权限。"""
+        directory = os.path.dirname(self.data_file) or "."
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=os.path.basename(self.data_file) + ".",
+            suffix=".tmp",
+            dir=directory,
+        )
+        try:
+            os.chmod(tmp_path, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, self.data_file)
+            os.chmod(self.data_file, 0o600)
+        except Exception:
+            try:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
+    def _load_users_unlocked(self) -> Dict[str, str]:
+        """读取 users 字典（调用方需持有锁）。"""
+        if not os.path.exists(self.data_file):
+            return {}
+        with open(self.data_file, "r", encoding="utf-8") as f:
+            data = orjson.loads(f.read())
+        users = data.get("users", {}) if isinstance(data, dict) else {}
+        return users if isinstance(users, dict) else {}
+
+    async def _update_users(self, mutator: Callable[[Dict[str, str]], Tuple[bool, object]]):
+        """在锁保护下读取 users → 应用变更 → 原子写回 → 同步 Redis。
+
+        mutator 返回 (changed, result)；changed 为 False 时跳过写文件与 Redis 同步。
+        """
+        async with self._get_lock():
+            with self._file_lock():
+                users = self._load_users_unlocked()
+                changed, result = mutator(users)
+                if changed:
+                    self._atomic_write_json({"users": users})
+            if changed:
+                try:
+                    await self._sync_users_to_redis(users)
+                except Exception as e:
+                    # 文件是主数据源，Redis 同步失败不回滚已落盘的权限变更
+                    logger.error(f"同步权限数据到 Redis 失败: {e}")
+            return result
 
     async def initialize(self):
         """
@@ -74,53 +167,50 @@ class PermissionManager(Singleton):
         except Exception as e:
             logger.error(f"初始化权限数据时发生错误: {e}")
 
+    async def _sync_users_to_redis(self, users: Dict[str, str]) -> None:
+        """在单个 Redis 事务中替换权限缓存，避免 delete 与写入之间出现权限真空。"""
+        normal_perms: Dict[str, str] = {}
+        admin_ids: Set[str] = set()
+        for user_id, level_name in users.items():
+            if level_name == Permission.ADMIN.value:
+                admin_ids.add(str(user_id))
+            else:
+                normal_perms[str(user_id)] = level_name
+
+        async with redis_manager.redis.pipeline(transaction=True) as pipe:
+            pipe.delete(self._REDIS_KEY, self._REDIS_ADMINS_KEY)
+            for user_id, level_name in normal_perms.items():
+                pipe.hset(self._REDIS_KEY, user_id, level_name)
+            if admin_ids:
+                pipe.sadd(self._REDIS_ADMINS_KEY, *admin_ids)
+            await pipe.execute()
+
+        logger.success(
+            f"成功同步 {len(users)} 条权限数据到 Redis "
+            f"(普通权限: {len(normal_perms)}, 管理员: {len(admin_ids)})"
+        )
+
     async def _sync_file_to_redis(self):
         """
         将 permissions.json 文件内容同步到 Redis 缓存
         """
-        try:
-            # 清空 Redis 中的现有数据
-            await redis_manager.redis.delete(self._REDIS_KEY)
-            await redis_manager.redis.delete(self._REDIS_ADMINS_KEY)
-            
-            # 从文件加载数据
-            if os.path.exists(self.data_file):
-                with open(self.data_file, "r", encoding="utf-8") as f:
-                    data = orjson.loads(f.read())
-                    users = data.get("users", {})
-                    
+        async with self._get_lock():
+            try:
+                if os.path.exists(self.data_file):
+                    with self._file_lock():
+                        users = self._load_users_unlocked()
                     if users:
-                        # 分离普通权限和管理员权限
-                        normal_perms = {}
-                        admin_ids = set()
-                        
-                        for user_id, level_name in users.items():
-                            if level_name == Permission.ADMIN.value:
-                                admin_ids.add(user_id)
-                            else:
-                                normal_perms[user_id] = level_name
-                        
-                        # 使用 pipeline 批量写入普通权限
-                        if normal_perms:
-                            async with redis_manager.redis.pipeline(transaction=True) as pipe:
-                                for user_id, level_name in normal_perms.items():
-                                    pipe.hset(self._REDIS_KEY, user_id, level_name)
-                                await pipe.execute()
-                            
-                        # 使用 pipeline 批量写入管理员
-                        if admin_ids:
-                            await redis_manager.redis.sadd(self._REDIS_ADMINS_KEY, *admin_ids)
-                        
-                        logger.success(f"成功同步 {len(users)} 条权限数据到 Redis (普通权限: {len(normal_perms)}, 管理员: {len(admin_ids)})")
+                        await self._sync_users_to_redis(users)
                     else:
+                        await self._sync_users_to_redis({})
                         logger.info("permissions.json 文件中没有权限数据，已清空 Redis 缓存。")
-            else:
-                logger.warning(f"权限文件 {self.data_file} 不存在，已清空 Redis 缓存。")
-                
-        except ValueError as e:
-            logger.error(f"解析 permissions.json 失败: {e}")
-        except Exception as e:
-            logger.error(f"同步文件到 Redis 失败: {e}")
+                else:
+                    await self._sync_users_to_redis({})
+                    logger.warning(f"权限文件 {self.data_file} 不存在，已清空 Redis 缓存。")
+            except ValueError as e:
+                logger.error(f"解析 permissions.json 失败: {e}")
+            except Exception as e:
+                logger.error(f"同步文件到 Redis 失败: {e}")
 
     async def _migrate_from_file_to_redis(self):
         """
@@ -193,8 +283,9 @@ class PermissionManager(Singleton):
             for admin_id in all_admins:
                 users_data[admin_id] = Permission.ADMIN.value  # 管理员拥有最高权限
             
-            with open(self.data_file, "w", encoding="utf-8") as f:
-                f.write(json.dumps({"users": users_data}, indent=2, ensure_ascii=False))
+            async with self._get_lock():
+                with self._file_lock():
+                    self._atomic_write_json({"users": users_data})
             logger.debug(f"权限数据已备份到 {self.data_file}")
         except Exception as e:
             logger.error(f"备份权限数据到 permissions.json 失败: {e}")
@@ -229,24 +320,11 @@ class PermissionManager(Singleton):
             raise ValueError(f"无效的权限对象: {permission}")
 
         try:
-            # 首先从文件加载当前数据
-            if os.path.exists(self.data_file):
-                with open(self.data_file, "r", encoding="utf-8") as f:
-                    data = orjson.loads(f.read())
-            else:
-                data = {"users": {}}
-            
-            # 更新权限数据
-            data["users"][str(user_id)] = permission.value
-            
-            # 原子性写入文件
-            temp_file = self.data_file + ".tmp"
-            with open(temp_file, "w", encoding="utf-8") as f:
-                f.write(json.dumps(data, indent=2, ensure_ascii=False))
-            os.replace(temp_file, self.data_file)  # 原子操作
-            
-            # 同步到 Redis
-            await self._sync_file_to_redis()
+            def _mutate(users: Dict[str, str]):
+                users[str(user_id)] = permission.value
+                return True, None
+
+            await self._update_users(_mutate)
             logger.info(f"已设置用户 {user_id} 的权限为 {permission.value}，并同步到 Redis")
         except Exception as e:
             logger.error(f"设置用户 {user_id} 权限失败: {e}")
@@ -256,26 +334,14 @@ class PermissionManager(Singleton):
         从权限设置中移除指定用户，首先更新文件，然后同步到 Redis 缓存
         """
         try:
-            # 首先从文件加载当前数据
-            if os.path.exists(self.data_file):
-                with open(self.data_file, "r", encoding="utf-8") as f:
-                    data = orjson.loads(f.read())
-            else:
-                data = {"users": {}}
-            
-            # 从权限数据中移除用户
-            user_id_str = str(user_id)
-            if user_id_str in data["users"]:
-                del data["users"][user_id_str]
-            
-            # 原子性写入文件
-            temp_file = self.data_file + ".tmp"
-            with open(temp_file, "w", encoding="utf-8") as f:
-                f.write(json.dumps(data, indent=2, ensure_ascii=False))
-            os.replace(temp_file, self.data_file)  # 原子操作
-            
-            # 同步到 Redis
-            await self._sync_file_to_redis()
+            def _mutate(users: Dict[str, str]):
+                user_id_str = str(user_id)
+                changed = user_id_str in users
+                if changed:
+                    del users[user_id_str]
+                return changed, None
+
+            await self._update_users(_mutate)
             logger.info(f"已从权限设置中移除用户 {user_id}，并同步到 Redis")
         except Exception as e:
             logger.error(f"移除用户 {user_id} 权限失败: {e}")
@@ -331,29 +397,16 @@ class PermissionManager(Singleton):
         添加管理员，首先更新文件，然后同步到 Redis 缓存
         """
         try:
-            # 首先从文件加载当前数据
-            if os.path.exists(self.data_file):
-                with open(self.data_file, "r", encoding="utf-8") as f:
-                    data = orjson.loads(f.read())
-            else:
-                data = {"users": {}}
-            
-            user_id_str = str(user_id)
-            # 检查用户是否已经是管理员
-            if data["users"].get(user_id_str) == Permission.ADMIN.value:
+            def _mutate(users: Dict[str, str]):
+                user_id_str = str(user_id)
+                if users.get(user_id_str) == Permission.ADMIN.value:
+                    return False, False
+                users[user_id_str] = Permission.ADMIN.value
+                return True, True
+
+            changed = await self._update_users(_mutate)
+            if not changed:
                 return False  # 用户已经是管理员
-            
-            # 更新权限数据为管理员
-            data["users"][user_id_str] = Permission.ADMIN.value
-            
-            # 原子性写入文件
-            temp_file = self.data_file + ".tmp"
-            with open(temp_file, "w", encoding="utf-8") as f:
-                f.write(json.dumps(data, indent=2, ensure_ascii=False))
-            os.replace(temp_file, self.data_file)  # 原子操作
-            
-            # 同步到 Redis
-            await self._sync_file_to_redis()
             logger.info(f"已添加新管理员 {user_id}，并同步到 Redis")
             return True
         except Exception as e:
@@ -365,30 +418,17 @@ class PermissionManager(Singleton):
         从管理员列表中移除用户，首先更新文件，然后同步到 Redis 缓存
         """
         try:
-            # 首先从文件加载当前数据
-            if os.path.exists(self.data_file):
-                with open(self.data_file, "r", encoding="utf-8") as f:
-                    data = orjson.loads(f.read())
-            else:
-                data = {"users": {}}
-            
-            user_id_str = str(user_id)
-            # 检查用户是否是管理员
-            if data["users"].get(user_id_str) != Permission.ADMIN.value:
+            def _mutate(users: Dict[str, str]):
+                user_id_str = str(user_id)
+                if users.get(user_id_str) != Permission.ADMIN.value:
+                    return False, False
+                # 将管理员降级为普通用户
+                users[user_id_str] = Permission.USER.value
+                return True, True
+
+            changed = await self._update_users(_mutate)
+            if not changed:
                 return False  # 用户不是管理员
-            
-            # 将管理员降级为普通用户（或者可以选择完全移除权限）
-            # 这里我们将其设置为USER权限
-            data["users"][user_id_str] = Permission.USER.value
-            
-            # 原子性写入文件
-            temp_file = self.data_file + ".tmp"
-            with open(temp_file, "w", encoding="utf-8") as f:
-                f.write(json.dumps(data, indent=2, ensure_ascii=False))
-            os.replace(temp_file, self.data_file)  # 原子操作
-            
-            # 同步到 Redis
-            await self._sync_file_to_redis()
             logger.info(f"已从管理员列表中移除用户 {user_id}，并同步到 Redis")
             return True
         except Exception as e:
@@ -411,17 +451,11 @@ class PermissionManager(Singleton):
         清空所有权限设置，首先更新文件，然后同步到 Redis 缓存
         """
         try:
-            # 创建空的权限数据
-            empty_data: Dict[str, Dict] = {"users": {}}
-            
-            # 原子性写入文件
-            temp_file = self.data_file + ".tmp"
-            with open(temp_file, "w", encoding="utf-8") as f:
-                f.write(json.dumps(empty_data, indent=2, ensure_ascii=False))
-            os.replace(temp_file, self.data_file)  # 原子操作
-            
-            # 同步到 Redis
-            await self._sync_file_to_redis()
+            def _mutate(users: Dict[str, str]):
+                users.clear()
+                return True, None
+
+            await self._update_users(_mutate)
             logger.info("已清空所有权限设置，并同步到 Redis")
         except Exception as e:
             logger.error(f"清空权限数据失败: {e}")

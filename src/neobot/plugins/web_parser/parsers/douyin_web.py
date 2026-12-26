@@ -21,7 +21,7 @@
 import re
 import time
 from typing import Optional, Dict, Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from curl_cffi.requests import AsyncSession
 from neobot.plugin_api import logger, input_validator
@@ -129,22 +129,49 @@ async def _resolve_aweme_id(url: str) -> Optional[str]:
         if host != "v.douyin.com" and not host.endswith(".v.douyin.com"):
             logger.warning(f"[抖音逆向] 拒绝非 v.douyin.com 短链: {url[:120]}")
             return None
+        if not input_validator.validate_http_url(url, fail_closed_on_dns_error=True):
+            logger.warning(f"[抖音逆向] 短链初始地址不通过 SSRF 校验: {url[:120]}")
+            return None
+
         session = _get_session()
-        resp = await session.get(url, allow_redirects=True)
-        final_url = str(resp.url)
-        # 重定向后的最终地址必须仍是抖音域且非内网
-        if not input_validator.validate_http_url(final_url):
-            logger.warning(f"[抖音逆向] 重定向目标不通过 SSRF 校验: {final_url[:120]}")
-            return None
-        fparsed = urlparse(final_url)
-        if not _is_douyin_host(fparsed.hostname):
-            logger.warning(f"[抖音逆向] 短链重定向到非抖音域: {final_url[:120]}")
-            return None
-        m = _AWEME_RE.search(final_url)
-        if not m:
-            logger.warning(f"[抖音逆向] 短链重定向到非视频页: {final_url[:120]}")
-            return None
-        return m.group(1)
+        current_url = url
+        max_redirects = 5
+        for _ in range(max_redirects + 1):
+            resp = await session.get(current_url, allow_redirects=False)
+            status = getattr(resp, "status_code", 0)
+            if status in (301, 302, 303, 307, 308):
+                location = resp.headers.get("location") or resp.headers.get("Location")
+                if not location:
+                    logger.warning(f"[抖音逆向] 短链重定向缺少 Location: {current_url[:120]}")
+                    return None
+                next_url = urljoin(current_url, location)
+                if not input_validator.validate_http_url(next_url, fail_closed_on_dns_error=True):
+                    logger.warning(f"[抖音逆向] 重定向目标不通过 SSRF 校验: {next_url[:120]}")
+                    return None
+                if not _is_douyin_host(urlparse(next_url).hostname):
+                    logger.warning(f"[抖音逆向] 短链重定向到非抖音域: {next_url[:120]}")
+                    return None
+                m = _AWEME_RE.search(next_url)
+                if m:
+                    return m.group(1)
+                current_url = next_url
+                continue
+
+            final_url = str(getattr(resp, "url", current_url))
+            if not input_validator.validate_http_url(final_url, fail_closed_on_dns_error=True):
+                logger.warning(f"[抖音逆向] 最终地址不通过 SSRF 校验: {final_url[:120]}")
+                return None
+            if not _is_douyin_host(urlparse(final_url).hostname):
+                logger.warning(f"[抖音逆向] 短链落点非抖音域: {final_url[:120]}")
+                return None
+            m = _AWEME_RE.search(final_url)
+            if not m:
+                logger.warning(f"[抖音逆向] 短链重定向到非视频页: {final_url[:120]}")
+                return None
+            return m.group(1)
+
+        logger.warning(f"[抖音逆向] 短链重定向次数超过上限 {max_redirects}: {url[:120]}")
+        return None
     except Exception as e:
         logger.error(f"[抖音逆向] 短链重定向异常: {e}")
         return None

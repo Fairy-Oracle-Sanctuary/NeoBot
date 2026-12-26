@@ -5,6 +5,7 @@
 主动连接到机器人服务器，而不是由机器人主动连接到 OneBot 实现。
 """
 import asyncio
+import hmac
 import orjson
 import websockets
 import websockets.http11
@@ -192,7 +193,7 @@ class ReverseWSManager:
             self.logger.warning("反向 WebSocket 服务端未配置 token，拒绝连接（未授权）")
             return websockets.http11.Response(401, "Unauthorized", {}, b"reverse_ws token not configured")
         auth = request.headers.get("Authorization", "")
-        if auth == f"Bearer {self.auth_token}":
+        if hmac.compare_digest(auth, f"Bearer {self.auth_token}"):
             return None
         remote = getattr(connection, "remote_address", "?")
         self.logger.warning(f"反向 WebSocket 鉴权失败，拒绝连接: {remote}")

@@ -257,17 +257,16 @@ class InputValidator:
         )
 
     @staticmethod
-    def _resolve_host(hostname: str) -> List[ipaddress._BaseAddress]:
+    def _resolve_host(hostname: str) -> Optional[List[ipaddress._BaseAddress]]:
         """
         解析域名，返回其全部 IP（A/AAAA）。
 
-        解析失败时返回空列表：此时不阻断请求，让后续 HTTP 请求自己去失败，
-        避免 DNS 临时故障把正常解析功能一起打死。
+        解析失败时返回 None，由调用方根据 fail_closed_on_dns_error 决定是否拒绝。
         """
         try:
             infos = socket.getaddrinfo(hostname, None)
         except (socket.gaierror, UnicodeError):
-            return []
+            return None
 
         addresses: List[ipaddress._BaseAddress] = []
         for info in infos:
@@ -279,7 +278,12 @@ class InputValidator:
                 continue
         return addresses
 
-    def _is_private_or_loopback_host(self, hostname: str, resolve: bool = True) -> bool:
+    def _is_private_or_loopback_host(
+        self,
+        hostname: str,
+        resolve: bool = True,
+        fail_closed_on_dns_error: bool = False,
+    ) -> bool:
         """
         判断主机名是否指向内网 / 回环 / 链路本地地址，用于 SSRF 防护。
 
@@ -291,6 +295,8 @@ class InputValidator:
         Args:
             hostname: 待校验主机名
             resolve: 是否解析域名（False 时只做字面量与格式判断，不产生 DNS 查询）
+            fail_closed_on_dns_error: DNS 解析失败或无记录时是否按不安全处理（默认 False 兼容离线测试；
+                实际发起网络请求的调用方应传入 True）
         """
         host = (hostname or "").strip().lower().rstrip(".")
         if not host:
@@ -310,9 +316,22 @@ class InputValidator:
         if not resolve:
             return False
 
-        return any(self._is_unsafe_address(address) for address in self._resolve_host(host))
+        addresses = self._resolve_host(host)
+        if not addresses:
+            if fail_closed_on_dns_error:
+                self.logger.warning(f"SSRF 防护: 域名 {host!r} DNS 解析失败或无可用记录，按 fail-closed 拒绝")
+                return True
+            return False
 
-    def validate_http_url(self, url: str, allow_private: bool = False, resolve: bool = True) -> bool:
+        return any(self._is_unsafe_address(address) for address in addresses)
+
+    def validate_http_url(
+        self,
+        url: str,
+        allow_private: bool = False,
+        resolve: bool = True,
+        fail_closed_on_dns_error: bool = False,
+    ) -> bool:
         """
         验证 URL 是否可安全发起 HTTP 请求（SSRF 防护）。
 
@@ -327,6 +346,7 @@ class InputValidator:
             url: 目标 URL
             allow_private: 是否允许内网地址（默认 False）
             resolve: 是否解析域名做二级校验（默认 True；纯字面量场景可关掉以免 DNS 开销）
+            fail_closed_on_dns_error: DNS 解析失败时是否拒绝请求（实际发请求前建议设为 True）
 
         Returns:
             bool: 是否安全
@@ -344,8 +364,12 @@ class InputValidator:
         if not parsed.hostname:
             self.logger.warning("SSRF 防护: URL 缺少主机名")
             return False
-        if not allow_private and self._is_private_or_loopback_host(parsed.hostname, resolve=resolve):
-            self.logger.warning(f"SSRF 防护: 拒绝内网/回环地址 {parsed.hostname!r}: {url[:200]}")
+        if not allow_private and self._is_private_or_loopback_host(
+            parsed.hostname,
+            resolve=resolve,
+            fail_closed_on_dns_error=fail_closed_on_dns_error,
+        ):
+            self.logger.warning(f"SSRF 防护: 拒绝内网/回环或不可解析地址 {parsed.hostname!r}: {url[:200]}")
             return False
         return True
     

@@ -6,7 +6,7 @@ from neobot.models.message import MessageSegment
 
 from .service import BeatmapMeta
 from .ghost_song.fetcher import resolve_and_fetch, FetchError as FetcherError
-from .difficulty.calculator import calculate_difficulty, DIFFICULTY_HELP
+from .difficulty.calculator import calculate_difficulty, calculate_difficulty_async, DIFFICULTY_HELP
 from .difficulty.diagnostics import diagnose, MapDiagnostics
 
 logger = ModuleLogger("osu_plugin")
@@ -156,7 +156,7 @@ async def _process_beatmap_query(event: MessageEvent, user_input: str, build_tex
         await event.reply(f"❌ {fetched.message}")
         return
 
-    diff_result = calculate_difficulty(fetched.osu_text)
+    diff_result = await calculate_difficulty_async(fetched.osu_text)
     if diff_result.error:
         logger.error(
             f"[calc] user={event.user_id} bid={fetched.meta.bid} "
@@ -227,7 +227,7 @@ async def omm_handler(bot: Bot, event: MessageEvent, args: List[str]):
         await event.reply(f"❌ {fetched.message}")
         return
 
-    diff_result = calculate_difficulty(fetched.osu_text, speed_rate=speed_rate)
+    diff_result = await calculate_difficulty_async(fetched.osu_text, speed_rate=speed_rate)
     if diff_result.error:
         logger.error(
             f"[omm] user={event.user_id} bid={fetched.meta.bid} "

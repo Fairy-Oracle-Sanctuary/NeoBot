@@ -30,6 +30,8 @@ class TestRedisManager:
             mock_config.redis.port = 6379
             mock_config.redis.db = 0
             mock_config.redis.password = "test_password"
+            mock_config.redis.ssl = False
+            mock_config.redis.ssl_ca_certs = None
 
             with patch("neobot.core.managers.redis_manager.redis.Redis") as mock_redis_class:
                 mock_redis = AsyncMock()
@@ -58,6 +60,8 @@ class TestRedisManager:
             mock_config.redis.port = 6379
             mock_config.redis.db = 0
             mock_config.redis.password = "test_password"
+            mock_config.redis.ssl = False
+            mock_config.redis.ssl_ca_certs = None
 
             with patch("neobot.core.managers.redis_manager.redis.Redis") as mock_redis_class:
                 mock_redis_class.side_effect = Exception("Connection refused")
@@ -75,6 +79,8 @@ class TestRedisManager:
             mock_config.redis.port = 6379
             mock_config.redis.db = 0
             mock_config.redis.password = "test_password"
+            mock_config.redis.ssl = False
+            mock_config.redis.ssl_ca_certs = None
 
             with patch("neobot.core.managers.redis_manager.redis.Redis") as mock_redis_class:
                 mock_redis = AsyncMock()

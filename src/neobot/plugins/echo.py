@@ -11,6 +11,7 @@ from neobot.plugin_api import (
     Bot,
     MessageEvent,
     ModuleLogger,
+    Permission,
     define_plugin,
     platform_command,
 )
@@ -44,7 +45,8 @@ async def handle_echo(bot: Bot, event: MessageEvent, args: list[str]):
 @platform_command(
     ["qq", "discord"],
     "赞我",
-    override_permission_check=True
+    permission=Permission.OP,
+    override_permission_check=True,
 )
 async def handle_poke(bot: Bot, event: MessageEvent, permission_granted: bool):
     """

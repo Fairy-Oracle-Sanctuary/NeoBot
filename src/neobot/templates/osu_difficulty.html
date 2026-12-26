@@ -337,7 +337,7 @@
             {% if has_graph and graph_json %}
             <div class="graph-section">
                 <div class="graph-label">📈 难度变化</div>
-                <svg class="graph-svg" viewBox="0 0 1150 160" preserveAspectRatio="xMidYMid meet" id="diffGraph">
+                <svg class="graph-svg" viewBox="0 0 1150 160" preserveAspectRatio="xMidYMid meet" id="diffGraph" data-graph="{{ graph_json }}">
                     <defs>
                         <linearGradient id="graphGradient" x1="0" y1="0" x2="0" y2="1">
                             <stop offset="0%" stop-color="#e91e63" stop-opacity="0.30"/>
@@ -357,14 +357,18 @@
     {% if has_graph and graph_json %}
     <script>
     (function() {
-        var raw = {{ graph_json }};
+        var svg = document.getElementById('diffGraph');
+        var raw = null;
+        try {
+            raw = JSON.parse(svg.getAttribute('data-graph') || 'null');
+        } catch (e) {
+            return;
+        }
         if (!raw || !raw.times || !raw.values || raw.times.length < 2) return;
 
         var times = raw.times;
         var values = raw.values;
         var n = Math.min(times.length, values.length);
-
-        var svg = document.getElementById('diffGraph');
         var padX = 10, padY = 15;
         var w = 1150, h = 160;
         var chartW = w - padX * 2, chartH = h - padY * 2;

@@ -185,13 +185,20 @@ class CodeExecutor:
 
         container = None
         try:
-            # 1. 创建容器
+            # 1. 创建容器（最小权限沙箱加固）
             container = self.docker_client.containers.create(
                 image=self.sandbox_image,
                 command=["python", "-c", code],
+                user="10001:10001",
                 mem_limit='128m',
+                memswap_limit='128m',
                 cpu_shares=512,
+                pids_limit=64,
                 network_disabled=True,
+                read_only=True,
+                cap_drop=["ALL"],
+                security_opt=["no-new-privileges:true"],
+                tmpfs={"/tmp": "rw,noexec,nosuid,size=16m"},
                 log_config=LogConfig(type='json-file', config={'max-size': '1m'}),
             )
             # 2. 启动容器

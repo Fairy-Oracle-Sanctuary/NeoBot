@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from difflib import SequenceMatcher
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
@@ -21,6 +21,7 @@ from neobot.plugin_api import (
     bot_manager,
     define_plugin,
     global_config,
+    input_validator,
     on_shutdown,
     on_startup,
     platform_command,
@@ -50,6 +51,7 @@ _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 _PUNCT_RE = re.compile(r"[\s\W_]+", re.UNICODE)
 _TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
+_XML_UNSAFE_DECL_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 
 _MEM_SENT: set[str] = set()
 _MEM_COOLDOWN: dict[int, float] = {}
@@ -269,6 +271,9 @@ def parse_timestamp(text: str) -> Optional[datetime]:
 def parse_feed(xml_text: str) -> list[NewsItem]:
     if not isinstance(xml_text, str) or "<" not in xml_text:
         return []
+    if _XML_UNSAFE_DECL_RE.search(xml_text):
+        logger.warning("RSS XML 包含 DOCTYPE/ENTITY 声明，已拒绝解析")
+        return []
     try:
         root = ElementTree.fromstring(xml_text)
     except ElementTree.ParseError:
@@ -481,21 +486,40 @@ async def mark_cooldown(client, group_id: int, now_ts: float, seconds: int) -> N
         return
 
 
+MAX_REDIRECTS = 5
+MAX_FEED_BYTES = 5 * 1024 * 1024  # 5 MiB
+
+
 def _allowed_url(url: str) -> bool:
-    parsed = urlparse(url)
-    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+    return input_validator.validate_http_url(url)
 
 
 async def fetch_text(url: str, timeout: int) -> str:
-    if not _allowed_url(url):
-        raise RuntimeError("unsupported url")
+    if not input_validator.validate_http_url(url, fail_closed_on_dns_error=True):
+        raise RuntimeError("unsupported or unsafe url")
     client_timeout = aiohttp.ClientTimeout(total=max(3, int(timeout)))
     headers = {"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/xml, text/xml, */*"}
+    current_url = url
     async with aiohttp.ClientSession(timeout=client_timeout, headers=headers) as session:
-        async with session.get(url, allow_redirects=True) as response:
-            if response.status >= 400:
-                raise RuntimeError(f"http {response.status}")
-            return await response.text(errors="replace")
+        for _ in range(MAX_REDIRECTS + 1):
+            async with session.get(current_url, allow_redirects=False) as response:
+                if response.status in (301, 302, 303, 307, 308):
+                    location = response.headers.get("Location")
+                    if not location:
+                        raise RuntimeError("redirect without location")
+                    next_url = urljoin(current_url, location)
+                    if not input_validator.validate_http_url(next_url, fail_closed_on_dns_error=True):
+                        raise RuntimeError("unsafe redirect target")
+                    current_url = next_url
+                    continue
+                if response.status >= 400:
+                    raise RuntimeError(f"http {response.status}")
+                raw = await response.content.read(MAX_FEED_BYTES + 1)
+                if len(raw) > MAX_FEED_BYTES:
+                    raise RuntimeError("feed response too large")
+                encoding = response.charset or "utf-8"
+                return raw.decode(encoding, errors="replace")
+        raise RuntimeError("too many redirects")
 
 
 async def _load_payloads(settings: Settings, fetch):

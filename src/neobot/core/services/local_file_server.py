@@ -12,11 +12,12 @@ import shutil
 import socket
 import struct
 import tempfile
+import re
 import secrets
 import time
 from pathlib import Path
 from typing import Optional, Dict, List, Any, Tuple
-from urllib.parse import parse_qs, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 import aiohttp
 from aiohttp import web
 
@@ -109,6 +110,16 @@ def _suffix_for(content_type: str, url: str) -> str:
     if ext in _KNOWN_SUFFIXES:
         return ext
     return ""
+
+
+def _format_content_disposition(filename: str) -> str:
+    """安全构造 Content-Disposition 响应头，防止 CRLF / 引号注入并兼容 UTF-8 文件名。"""
+    raw = (filename or "download").replace("\r", "").replace("\n", "").replace("\x00", "")
+    # 去除路径分隔符，仅保留纯文件名
+    clean = Path(raw).name.strip() or "download"
+    ascii_fallback = re.sub(r'[^A-Za-z0-9._-]', "_", clean).strip("._") or "download"
+    encoded = quote(clean, safe="")
+    return f'inline; filename="{ascii_fallback}"; filename*=UTF-8\'\'{encoded}'
 
 
 class LocalFileServer:
@@ -492,11 +503,12 @@ class LocalFileServer:
         
         meta = self._meta.get(file_id, {})
         filename = meta.get("filename") or file_path.name
-        content_type = meta.get("content_type") or "application/octet-stream"
+        raw_ctype = meta.get("content_type") or "application/octet-stream"
+        content_type = raw_ctype.replace("\r", "").replace("\n", "").split(";", 1)[0].strip() or "application/octet-stream"
         # NapCat 只做 GET，不能带自定义鉴权头。文件 ID 不可猜测，因此这里不要求 token，
         # 否则容器来拉文件会得到 403，合并转发随之失败。
         headers = {
-            "Content-Disposition": f'inline; filename="{filename}"',
+            "Content-Disposition": _format_content_disposition(filename),
             "Content-Length": str(file_path.stat().st_size),
             "Cache-Control": "private, max-age=3600",
         }
@@ -505,12 +517,9 @@ class LocalFileServer:
         return response
     
     async def handle_health(self, request: web.Request) -> web.Response:
-        """健康检查"""
+        """健康检查（不暴露服务器内部目录路径与文件数量）"""
         return web.json_response({
             'status': 'ok',
-            'service': 'LocalFileServer',
-            'download_dir': str(self.download_dir),
-            'files_count': len(self.file_map)
         })
 
 

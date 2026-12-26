@@ -32,7 +32,7 @@ class CrossPlatformForwarder:
 
     @staticmethod
     def _key(platform: str, channel_id: int, content: str) -> Tuple[str, int, str]:
-        h = hashlib.md5((content or "").encode("utf-8", errors="replace")).hexdigest()
+        h = hashlib.sha256((content or "").encode("utf-8", errors="replace")).hexdigest()
         return (platform, int(channel_id), h)
 
     def _seen(self, platform: str, channel_id: int, content: str) -> bool:

@@ -34,6 +34,8 @@ plugin_manifest = define_plugin(
 # 默认服务地址与超时，可通过 [jinman] 配置块覆盖
 DEFAULT_API_BASE = "http://127.0.0.1:8699"
 DEFAULT_TIMEOUT = 600
+# 单文件 PDF 下载大小上限，防止异常/超大响应耗尽磁盘
+MAX_PDF_BYTES = 200 * 1024 * 1024  # 200 MiB
 
 REDIS_KEY = "neobot:plugin:jinman_parser:enabled"
 
@@ -201,14 +203,36 @@ async def fetch_pdf(album_id: str, title: str = "") -> Tuple[Optional[str], Opti
                 logger.error(f"[JinmanParser] PDF 获取失败 HTTP {response.status}: {error_msg}")
                 return None, error_msg or f"服务返回 HTTP {response.status}"
 
+            raw_cl = response.headers.get("Content-Length")
+            if raw_cl and raw_cl.isdigit() and int(raw_cl) > MAX_PDF_BYTES:
+                logger.warning(
+                    f"[JinmanParser] 拒绝超大 PDF: album={album_id}, Content-Length={raw_cl} > {MAX_PDF_BYTES}"
+                )
+                return None, f"PDF 文件过大（超过 {MAX_PDF_BYTES // (1024 * 1024)}MB 上限）"
+
             file_id = server._generate_file_id(f"jm://{album_id}")
             dest = server.download_dir / file_id
-            with open(dest, "wb") as f:
-                while True:
-                    chunk = await response.content.read(8192)
-                    if not chunk:
-                        break
-                    f.write(chunk)
+            written = 0
+            try:
+                with open(dest, "wb") as f:
+                    while True:
+                        chunk = await response.content.read(8192)
+                        if not chunk:
+                            break
+                        written += len(chunk)
+                        if written > MAX_PDF_BYTES:
+                            logger.warning(
+                                f"[JinmanParser] PDF 流式下载超限中止: album={album_id}, written={written} > {MAX_PDF_BYTES}"
+                            )
+                            break
+                        f.write(chunk)
+            except Exception:
+                dest.unlink(missing_ok=True)
+                raise
+
+            if written > MAX_PDF_BYTES:
+                dest.unlink(missing_ok=True)
+                return None, f"PDF 文件过大（超过 {MAX_PDF_BYTES // (1024 * 1024)}MB 上限）"
 
             if dest.stat().st_size == 0:
                 dest.unlink(missing_ok=True)

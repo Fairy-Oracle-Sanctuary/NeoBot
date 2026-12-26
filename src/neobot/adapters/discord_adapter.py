@@ -54,9 +54,9 @@ class DiscordAdapter(discord.Client if DISCORD_AVAILABLE else object):
             if self.proxy_type.lower() in ["socks5", "socks4"]:
                 if not proxy_url.startswith(("socks5://", "socks4://")):
                     proxy_url = f"{self.proxy_type.lower()}://{proxy_url.split('://')[-1]}"
-            
-            os.environ["HTTP_PROXY"] = proxy_url
-            os.environ["HTTPS_PROXY"] = proxy_url
+            # 仅通过 discord.py 客户端显式 proxy 参数走代理，
+            # 绝不改写 os.environ，避免污染同进程内其他平台/LLM 请求的代理设置
+            self.proxy = proxy_url
             self.logger.info(f"[DiscordAdapter] 代理已设置: {proxy_url} (类型: {self.proxy_type})")
             
         intents = discord.Intents.default()

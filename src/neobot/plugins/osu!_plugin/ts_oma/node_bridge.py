@@ -1,4 +1,6 @@
+import asyncio
 import json
+import math
 import subprocess
 import os
 from dataclasses import dataclass, field
@@ -27,8 +29,14 @@ class NodeEstimatorResult:
 
 def run_mixed_estimator(osu_text: str, speed_rate: float = 1.0) -> NodeEstimatorResult:
     try:
+        rate = float(speed_rate)
+    except (TypeError, ValueError):
+        return NodeEstimatorResult(error="speed_rate 必须是有效数字")
+    if not math.isfinite(rate) or not (0.1 <= rate <= 10.0):
+        return NodeEstimatorResult(error="speed_rate 超出允许范围 (0.1 ~ 10.0)")
+    try:
         proc = subprocess.run(
-            ["node", _ESTIMATOR_SCRIPT, str(speed_rate)],
+            ["node", _ESTIMATOR_SCRIPT, f"{rate:.6g}"],
             input=osu_text,
             capture_output=True,
             text=True,
@@ -61,6 +69,11 @@ def run_mixed_estimator(osu_text: str, speed_rate: float = 1.0) -> NodeEstimator
         return NodeEstimatorResult(error="Node.js 返回了无效的 JSON")
     except Exception as e:
         return NodeEstimatorResult(error=f"桥接异常: {e}")
+
+
+async def run_mixed_estimator_async(osu_text: str, speed_rate: float = 1.0) -> NodeEstimatorResult:
+    """异步执行 Node 估算器，避免在 asyncio 事件循环中阻塞 subprocess.run。"""
+    return await asyncio.to_thread(run_mixed_estimator, osu_text, speed_rate)
 
 
 @dataclass

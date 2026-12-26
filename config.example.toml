@@ -21,6 +21,8 @@ port = 6379
 db = 0
 password = ""
 signing_secret = ""  # pubsub 消息 HMAC 签名密钥（多机器人共享，留空则回退用 Redis 密码）
+ssl = false  # 远程 Redis 建议启用 TLS（支持 REDIS_SSL / REDIS_SSL_CA_CERTS 环境变量）
+allow_unsigned_pubsub = false  # 未配置签名密钥时默认拒绝 pubsub 消息；仅兼容旧无密码环境时显式改为 true
 
 [mysql]
 host = "localhost"
@@ -28,6 +30,7 @@ port = 3306
 user = "root"
 password = ""
 db = "neobot"
+ssl = false  # 远程 MySQL 建议启用 TLS（支持 MYSQL_SSL / MYSQL_SSL_CA 环境变量）
 
 [docker]
 base_url = ""
@@ -92,6 +95,8 @@ buvid3 = ""
 api_key = ""
 # 远梦API（https://api.qzqi.com）DouYinVideo 接口密钥，留空则跳过该解析通道（也支持环境变量 DOUYIN_QZQI_APIKEY）
 qzqi_api_key = ""
+# makuo API（https://api.makuo.cc）接口令牌，留空则跳过该解析通道（也支持环境变量 DOUYIN_MAKUO_TOKEN）
+makuo_token = ""
 
 [jinman]
 # 禁漫天堂（JMComic）PDF 解析：自建 JMComic-Api 服务地址（https://github.com/FfmpegZZZ/JMComic-Api）
@@ -241,9 +246,9 @@ link_card = true
 timeout = 12
 
 [logging]
-# 长期运行时建议用 INFO：DEBUG 会把每条消息、每个事件都写进文件，磁盘增长很快
-level = "DEBUG"
-file_level = "DEBUG"
+# 默认使用 INFO，避免生产环境 DEBUG 日志落盘过多敏感上下文与占用磁盘
+level = "INFO"
+file_level = "INFO"
 console_level = "INFO"
 # 日志文件保留天数，超过后由 loguru 自动删除
 retention_days = 7

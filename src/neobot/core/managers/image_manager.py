@@ -7,9 +7,11 @@ import os
 import base64
 import tempfile
 from typing import Dict, Any, Optional
-from jinja2 import Template
+from urllib.parse import urlparse
+from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from .browser_manager import browser_manager
+from ..utils.input_validator import input_validator
 from ..utils.logger import logger
 from ..utils.singleton import Singleton
 
@@ -27,12 +29,53 @@ class ImageManager(Singleton):
             return
             
         # 模板目录
-        self.template_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "templates")
+        self.template_dir = os.path.realpath(
+            os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "templates")
+        )
         # 临时文件目录 - 使用系统临时目录
-        self.temp_dir = os.path.join(tempfile.gettempdir(), "neobot_images")
+        self.temp_dir = os.path.realpath(os.path.join(tempfile.gettempdir(), "neobot_images"))
         os.makedirs(self.temp_dir, exist_ok=True)
+        # Jinja2 环境：强制开启 HTML/XML 自动转义，防止模板 XSS / HTML 注入
+        self._jinja_env = Environment(
+            loader=FileSystemLoader(self.template_dir),
+            autoescape=select_autoescape(enabled_extensions=("html", "htm", "xml"), default_for_string=True, default=True),
+        )
         # 模板缓存
-        self._template_cache: Dict[str, Template] = {}
+        self._template_cache: Dict[str, Any] = {}
+
+    @staticmethod
+    def _resolve_safe_path(base_dir: str, relative_name: str) -> Optional[str]:
+        """校验路径必须严格位于 base_dir 内，防止目录穿越与符号链接逃逸。"""
+        if not relative_name or "\x00" in relative_name:
+            return None
+        base_real = os.path.realpath(base_dir)
+        candidate = os.path.realpath(os.path.join(base_real, relative_name))
+        try:
+            if os.path.commonpath([candidate, base_real]) != base_real or candidate == base_real:
+                return None
+        except ValueError:
+            return None
+        return candidate
+
+    @staticmethod
+    async def _guard_page_request(route) -> None:
+        """拦截 Playwright 渲染期间的非法网络请求，防止 SSRF 与本地文件访问。"""
+        url = route.request.url
+        parsed = urlparse(url)
+        scheme = (parsed.scheme or "").lower()
+
+        if scheme in ("about", "data", "blob"):
+            await route.continue_()
+            return
+
+        if scheme in ("http", "https") and input_validator.validate_http_url(
+            url, allow_private=False, resolve=True
+        ):
+            await route.continue_()
+            return
+
+        logger.warning(f"Playwright SSRF 防护已拦截请求: {url[:200]}")
+        await route.abort("blockedbyclient")
 
     async def render_template(self, template_name: str, data: Dict[str, Any], output_name: str = "output.png", quality: int = 80, image_type: str = "png", width: int = 1920, height: int = 1080) -> Optional[str]:
         """
@@ -50,21 +93,25 @@ class ImageManager(Singleton):
         Returns:
             Optional[str]: 生成图片的绝对路径，如果失败则返回 None
         """
-        template_path = os.path.join(self.template_dir, template_name)
-        if not os.path.exists(template_path):
-            logger.error(f"模板文件未找到: {template_path}")
+        template_path = self._resolve_safe_path(self.template_dir, template_name)
+        if not template_path or not os.path.isfile(template_path):
+            logger.error(f"非法或不存在的模板文件: {template_name}")
+            return None
+
+        output_path = self._resolve_safe_path(self.temp_dir, output_name)
+        if not output_path:
+            logger.error(f"非法的输出文件名: {output_name}")
             return None
 
         try:
-            # 1. 渲染 HTML (使用缓存)
-            if template_name in self._template_cache:
-                template = self._template_cache[template_name]
+            # 1. 渲染 HTML (使用自动转义环境与缓存)
+            rel_template = os.path.relpath(template_path, self.template_dir).replace(os.sep, "/")
+            if rel_template in self._template_cache:
+                template = self._template_cache[rel_template]
             else:
-                with open(template_path, "r", encoding="utf-8") as f:
-                    template_str = f.read()
-                template = Template(template_str)
-                self._template_cache[template_name] = template
-            
+                template = self._jinja_env.get_template(rel_template)
+                self._template_cache[rel_template] = template
+
             html_content = template.render(**data)
 
             # 2. 使用浏览器截图
@@ -74,36 +121,44 @@ class ImageManager(Singleton):
                 logger.error("无法获取浏览器页面")
                 return None
 
+            route_installed = False
             try:
+                await page.route("**/*", self._guard_page_request)
+                route_installed = True
+
                 width = data.get("width", width)
                 height = data.get("height", height)
                 await page.set_viewport_size({"width": width, "height": height})
-                
+
                 # 加载内容
                 await page.set_content(html_content)
                 await page.wait_for_selector("body")
-                
-                
+
                 screenshot_args = {
-                    'full_page': True, 
+                    'full_page': True,
                     'type': image_type,
                     'omit_background': False,
                     'scale': 'css'
                 }
                 if image_type == 'jpeg':
                     screenshot_args['quality'] = quality
-                    
+
                 screenshot_bytes = await page.screenshot(**screenshot_args)  # type: ignore
-                
+
             finally:
+                if route_installed:
+                    try:
+                        await page.unroute("**/*", self._guard_page_request)
+                    except Exception:
+                        pass
                 # 归还页面到池中，而不是直接关闭
                 await browser_manager.release_page(page)
 
             # 3. 保存文件
-            output_path = os.path.join(self.temp_dir, output_name)
+            os.makedirs(os.path.dirname(output_path), exist_ok=True)
             with open(output_path, "wb") as f:
                 f.write(screenshot_bytes)
-                
+
             logger.info(f"图片已生成: {output_path} ({len(screenshot_bytes)/1024:.2f} KB)")
             return os.path.abspath(output_path)
 
