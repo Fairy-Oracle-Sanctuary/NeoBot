@@ -24,7 +24,11 @@ def test_m1_redis_model_has_tls_and_fail_closed_defaults():
 
 
 def test_m1_verify_pubsub_fail_closed_without_secret(monkeypatch):
-    from neobot.core.managers import redis_manager as rm_mod
+    import importlib
+
+    # 注意：neobot.core.managers 包导出的 redis_manager 是单例实例，
+    # 这里需要取模块本身才能 monkeypatch 模块级 config。
+    rm_mod = importlib.import_module("neobot.core.managers.redis_manager")
 
     fake_cfg = SimpleNamespace(
         redis=SimpleNamespace(
@@ -82,13 +86,21 @@ def test_m2_sandbox_dockerfile_runs_non_root():
 # ── M-3: LocalFileServer 响应头/健康检查与 jinman_parser 下载上限 ──
 
 def test_m3_content_disposition_prevents_header_injection():
+    import re
     from neobot.core.services.local_file_server import _format_content_disposition
 
     header = _format_content_disposition('evil\r\nX-Injected: 1".pdf')
     assert "\r" not in header
     assert "\n" not in header
-    assert "filename*=UTF-8''" in header
-    assert 'X-Injected' not in header.split(";")[1]
+    assert header.count("\n") == 0
+    parts = header.split("; ")
+    assert parts[0] == "inline"
+    assert parts[1].startswith('filename="') and parts[1].endswith('"')
+    fallback = parts[1][len('filename="'):-1]
+    # ASCII 回退文件名只允许安全字符，注入载荷中的冒号/引号已被替换
+    assert re.fullmatch(r"[A-Za-z0-9._-]+", fallback)
+    assert "X-Injected: 1" not in fallback
+    assert parts[2].startswith("filename*=UTF-8''")
 
 
 def test_m3_health_endpoint_does_not_leak_internal_paths():

@@ -118,7 +118,9 @@ async def _resolve_aweme_id(url: str) -> Optional[str]:
     m = _AWEME_RE.search(url)
     if m:
         parsed = urlparse(url)
-        if _is_douyin_host(parsed.hostname) and input_validator.validate_http_url(url):
+        # 完整链接只做本地提取，不发起任何请求，因此无需 DNS 解析；
+        # 仅做协议/主机名语法校验（resolve=False），保持离线可用。
+        if _is_douyin_host(parsed.hostname) and input_validator.validate_http_url(url, resolve=False):
             return m.group(1)
         logger.warning(f"[抖音逆向] 拒绝非抖音域完整链接: {url[:120]}")
         return None

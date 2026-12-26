@@ -192,15 +192,23 @@ def test_watermark_image_returns_none_when_server_down(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_watermark_image_uses_original_url_not_local():
+def test_watermark_image_uses_original_url_not_local(monkeypatch):
     """
     回归测试：水印必须接收原始 twimg URL 而非本地中转 URL。
     download_file 的 SSRF 校验拒绝回环地址（127.0.0.1），
     若调用方传本地 URL，水印必然静默失效（fail-closed 审查发现的 bug）。
     """
+    import ipaddress
+
     from neobot.core.utils.input_validator import InputValidator
 
     validator = InputValidator()
+    # 固定 DNS 结果，避免测试依赖真实网络环境（离线/沙箱中域名可能解析到保留网段）
+    monkeypatch.setattr(
+        validator,
+        "_resolve_host",
+        lambda host: [ipaddress.ip_address("93.184.216.34")] if host == "pbs.twimg.com" else None,
+    )
     assert not validator.validate_http_url("http://127.0.0.1:3003/download?id=x")
     assert validator.validate_http_url("https://pbs.twimg.com/media/abc.jpg")
 

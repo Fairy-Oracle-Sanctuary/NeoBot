@@ -1,12 +1,9 @@
 """低危安全风险修复（L-1 ~ L-5）回归测试。"""
 
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
-import asyncio
+from unittest.mock import MagicMock
 import hashlib
-import inspect
 import os
-import stat
 import tomllib
 
 import pytest
