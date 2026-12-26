@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import asyncio
+import contextvars
 import docker
 from docker.tls import TLSConfig
 from docker.types import LogConfig
@@ -248,4 +249,7 @@ async def run_in_thread_pool(sync_func, *args, **kwargs):
     :return: 同步函数的返回值
     """
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, lambda: sync_func(*args, **kwargs))
+    # 复制当前上下文（插件隔离策略等 ContextVar），确保同步处理器在线程池中
+    # 仍能读取所属插件的隔离策略与审计守卫状态
+    ctx = contextvars.copy_context()
+    return await loop.run_in_executor(None, lambda: ctx.run(sync_func, *args, **kwargs))

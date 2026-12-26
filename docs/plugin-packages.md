@@ -39,7 +39,16 @@ plugins/
   "author": "your-name",
   "license": "MIT",
   "dependencies": [],
-  "python_dependencies": []
+  "python_dependencies": [],
+  "trust": "low",
+  "permissions": [],
+  "isolation": "inprocess",
+  "limits": {
+    "timeout_seconds": 10.0,
+    "memory_mb": 512,
+    "cpu_seconds": 30,
+    "open_files": 128
+  }
 }
 ```
 
@@ -52,6 +61,10 @@ plugins/
 | `description` / `usage` / `author` / `license` | 否 | 展示与元信息 |
 | `dependencies` | 否 | 依赖的其他插件名（必须已加载/启用；按依赖拓扑加载） |
 | `python_dependencies` | 否 | Python 发行包名列表（安装/加载前用 `importlib.metadata` 检查，缺失即拒绝并提示） |
+| `trust` | 否 | 期望信任级别：`low`（默认）/`high`；低信任默认降权，`high` 才可启用申请的能力（见第 7 节） |
+| `permissions` | 否 | 申请的能力清单：`network`、`redis`、`database`、`filesystem_read`、`filesystem_write`、`subprocess`、`native`、`plugin_manage`、`secrets`；支持 `"*"` 表示全部 |
+| `isolation` | 否 | 期望隔离模式：`inprocess`（默认，能力守卫）/`process`（独立子进程）；全局 `default_isolation = "process"` 时强制进程隔离 |
+| `limits` | 否 | 进程隔离资源限制：`timeout_seconds`、`start_timeout_seconds`、`memory_mb`、`cpu_seconds`、`open_files`（覆盖全局默认） |
 
 ## 2. 入口插件写法
 
@@ -104,6 +117,7 @@ async def stop():
 /plugin enable <name>             启用并持久化
 /plugin disable <name>            禁用并持久化
 /plugin reload <name>             热重载（也支持内置插件）
+/plugin trust <name> <low|high|default>  设置/清除信任级别覆盖（热重载生效）
 /plugin sync                      重新同步外部插件目录
 ```
 
@@ -140,6 +154,7 @@ python scripts/plugin_manager.py update hello_world ./dist/hello_world_v2
 python scripts/plugin_manager.py verify hello_world --index index.json
 python scripts/plugin_manager.py disable hello_world
 python scripts/plugin_manager.py enable hello_world
+python scripts/plugin_manager.py trust hello_world high
 python scripts/plugin_manager.py uninstall hello_world
 ```
 
@@ -161,3 +176,56 @@ python scripts/plugin_manager.py uninstall hello_world
 - 内置插件目录 `src/neobot/plugins/` 继续按原机制加载；
 - 外部插件以同样的 `neobot.plugins.<name>` 命名空间加载，默认内置插件优先，重名外部插件会被拒绝；
 - 后续版本可逐步将内置插件迁移到独立仓库/外部包，框架加载逻辑已兼容两种来源。
+
+## 7. 插件隔离、信任分级与权限控制
+
+外部插件默认被视为**低信任**：只能读取自身插件包目录并读写专属数据目录，不能写其他文件、访问网络、启动子进程、连接数据库或使用 Redis 等核心服务。高信任插件可在 `manifest.json` 中申请权限，经管理员确认后生效。
+
+### 7.1 能力清单
+
+| 能力 | 说明 |
+|---|---|
+| `network` | 发起网络连接 / DNS 解析（socket、HTTP 客户端等） |
+| `redis` | 通过 `neobot.plugin_api.redis_manager` 访问 Redis |
+| `database` | 使用 `sqlite3` / `aiomysql` / `pymysql` 等数据库驱动 |
+| `filesystem_read` | 读取插件包目录与专属数据目录之外的文件（如 `config.toml` 需额外受 `secrets` 限制） |
+| `filesystem_write` | 写入专属数据目录之外的文件 |
+| `subprocess` | 启动子进程 / 执行外部命令 |
+| `native` | 加载 `ctypes` / `cffi` 原生扩展 |
+| `plugin_manage` | 调用 `plugin_manager` / `permission_manager` 修改插件与权限 |
+| `secrets` | 读取 `global_config` 中的令牌、密码等敏感字段 |
+
+低信任插件即使声明了 `permissions` 也不会获得任何能力；专属数据目录为 `src/neobot/core/data/plugin_data/<name>/`（或状态文件同级的 `plugin_data/<name>/`），插件可通过环境变量 `NEOBOT_PLUGIN_DATA_DIR` 获取。
+
+### 7.2 生效规则
+
+- **信任级别**：`trust` 默认 `low`；`high` 才会授予 manifest 中申请的能力；
+- **管理员覆盖**：`/plugin trust <name> low|high|default` 或 `scripts/plugin_manager.py trust <name> low|high|default` 持久化在 `plugins_state.json`；`default` 清除覆盖恢复 manifest 声明；
+- **显式审批**：`[plugins] require_trust_approval = true` 时，manifest 的 `trust = "high"` 仅视为申请，审批前按低信任运行；
+- **隔离模式**：`isolation` 可为 `inprocess`（默认）或 `process`；全局 `[plugins] default_isolation = "process"` 会强制所有外部插件在独立进程运行（优先级高于 manifest 的 `inprocess`）；
+- **进程限制**：`[plugins] process_*` / manifest `limits` 控制超时、启动超时、内存（`RLIMIT_AS`）、CPU 时间、打开文件数。
+
+### 7.3 进程内隔离（inprocess）
+
+- 外部插件的模块顶层导入、命令/消息处理器、生命周期钩子均在隔离作用域（`plugin_scope`）内执行；
+- 全局 Python 审计钩子拦截受保护操作：写文件、读取外部路径、网络、子进程、SQLite、原生扩展，以及运行期导入 `neobot.core.*` / `neobot.adapters.*`；
+- `plugin_api` 导出的 `redis_manager` / `plugin_manager` / `permission_manager` / `download_to_local` 与 `global_config` 为能力守卫代理：内置插件不受影响；外部插件缺少能力时抛出 `PluginCapabilityError`，并记录拒绝次数；
+- 同步处理器会通过线程池复制上下文，隔离策略在线程中同样生效；
+- **注意**：进程内审计钩子属于纵深防御，无法抵御任意恶意代码的所有绕过手段；对不信任的第三方插件请使用 `isolation = "process"` 或 `default_isolation = "process"`。
+
+### 7.4 进程级隔离（process）
+
+- 每个插件运行在独立子进程中，由 `src/neobot/core/isolation/worker.py` 加载；
+- 子进程只保留最小环境变量（`PATH`、语言、`NEOBOT_PLUGIN_*` 等），**不继承主进程的配置、数据库密码、API Token 等环境变量**；以 `python -I -B` 启动，工作目录为插件包目录；
+- 处理器在子进程内通过轻量 `neobot.plugin_api` shim 运行，支持模块级装饰器（`platform_command` / `command` / `on_message` / `platform_message` / `on_notice` / `on_request` / `on_startup` / `on_shutdown`）、`Plugin` / `SimplePlugin` 类风格插件、`MessageSegment` 与 `event.reply` / `bot.send` / `send_group_msg` / `send_private_msg`；
+- 回复/发送动作通过 JSON 行协议回传父进程，由真实 Bot/事件发送；核心服务（`redis_manager`、`global_config` 等）在子进程内不可用，直接访问会报 `PluginIsolationError`；
+- 子进程同样受能力策略约束（审计钩子与能力集合随初始配置下发），并受 CPU/内存/文件句柄限制；
+- 处理器执行超时会终止该插件进程并记录错误，不会阻塞或拖垮主进程；插件意外退出（崩溃）也只影响自身，管理指令可重新加载/启用；
+- 禁用、卸载、更新、回滚会自动发送关闭钩子并终止子进程（含进程组清理），不会残留孤儿进程；
+- **安全边界说明**：独立进程默认仍与主进程使用同一系统用户，未启用 Linux namespace / 容器级隔离时，文件系统与网络限制由子进程内的 Python 审计守卫执行，属于纵深防御而非针对恶意代码的强隔离；对完全不信任的插件应配合容器/独立低权限用户运行。
+
+### 7.5 进程隔离模式的能力边界
+
+- 进程隔离下插件不能直接使用主进程的 Redis/MySQL 连接、图片渲染、本地文件服务和跨平台消息总线；需要这些能力的插件应保持 `inprocess` 并仅申请最小权限，或等待后续容器/RPC 服务扩展；
+- `manifest.dependencies` 仅保证加载顺序，不提供跨进程 Python 模块导入；
+- 容器级隔离（复用 `sandbox.Dockerfile`）作为后续增强方向，接口层已按可替换宿主设计（`ProcessPluginHost` 协议不变）。

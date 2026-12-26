@@ -8,7 +8,7 @@
 
 ## 一、插件系统解耦
 
-**现状**：内置插件仍随框架发布在 `src/neobot/plugins/`；框架现已支持从外部目录发现/校验/加载独立插件包（`manifest.json` + 入口），并提供运行期安装、更新、卸载、启用、禁用、回滚与热重载能力（见 `docs/plugin-packages.md`）。现有内置插件可逐步迁移到独立包，也可继续以兼容内置插件方式运行。
+**现状**：内置插件仍随框架发布在 `src/neobot/plugins/`；框架现已支持从外部目录发现/校验/加载独立插件包（`manifest.json` + 入口），并提供运行期安装、更新、卸载、启用、禁用、回滚、热重载与信任/隔离治理能力（见 `docs/plugin-packages.md`）。现有内置插件可逐步迁移到独立包，也可继续以兼容内置插件方式运行。
 
 **目标**：插件与框架核心彻底解耦，让"写插件"和"改框架"互不干扰。
 
@@ -33,11 +33,13 @@
 - ✅ 更新采用 staging + 旧目录备份，新版本校验/导入失败自动回滚到上一版本并恢复旧运行时
 - ✅ 禁用状态持久化到 `plugins_state.json`；热重载监听覆盖内置插件目录与外部插件目录
 
-### 1.4 插件隔离 [构想中]
+### 1.4 插件隔离 [已完成]
 
-- 可选：为第三方插件提供进程级或容器级隔离（复用现有 `code_py.py` 沙箱与 `sandbox.Dockerfile` 的经验）
-- 隔离插件对核心资源（文件系统、Redis / MySQL、网络）的访问权限
-- 低信任度插件默认降权运行，高信任度插件可申请提权
+- ✅ manifest 信任分级与能力声明：`trust`（`low` 默认 / `high`）、`permissions`（`network` / `redis` / `database` / `filesystem_read` / `filesystem_write` / `subprocess` / `native` / `plugin_manage` / `secrets`）、`isolation`（`inprocess` / `process`）；低信任插件默认无危险能力，只可读自身包目录并读写专属数据目录
+- ✅ 进程内隔离守卫：外部插件处理器/生命周期钩子/模块顶层执行包裹在隔离作用域，Python 审计钩子拦截文件、网络、子进程、数据库、原生扩展与内部模块导入；`plugin_api` 核心服务与全局配置通过能力代理限制访问
+- ✅ 进程级隔离：worker 在独立子进程运行插件，使用最小化环境变量（不继承密钥/配置）与 JSON 行协议；限制 CPU/内存/句柄/执行超时，崩溃或超时仅影响插件自身进程；支持回复动作回传，卸载/禁用/更新/回滚自动终止进程
+- ✅ 信任治理：`trust="high"` 需 manifest 声明或管理员通过 `/plugin trust <name> <low|high|default>` 提权/降权（状态持久化，热重载生效）；支持 `[plugins] require_trust_approval` 要求显式审批、`default_isolation = "process"` 强制执行进程隔离
+- ✅ 文档：`docs/plugin-packages.md` 第 7 节；示例模板 `examples/plugin_template/` 已带隔离字段
 
 ---
 
@@ -137,7 +139,7 @@
 | 插件独立打包 / manifest | 已完成 | 高 | 契约化先行 |
 | 包管理器 CLI + Registry | 已完成 | 高 | manifest 规范 |
 | 热插拔与回滚 | 已完成 | 中 | 独立打包 |
-| 插件隔离沙箱 | 构想中 | 低 | 热插拔稳定后 |
+| 插件隔离沙箱 | 已完成 | 中 | 热插拔稳定后 |
 | 测试 / CI 补强 | 规划中 | 中 | 无 |
 | 文档整合 | 已完成 | 中 | 无 |
 | 插件市场页 | 构想中 | 低 | Registry 上线后 |

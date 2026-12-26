@@ -24,8 +24,15 @@ import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, Iterable, List, Mapping, Set, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
+from ..isolation.policy import (
+    TRUST_LOW,
+    IsolationLimits,
+    normalize_permissions,
+    validate_isolation,
+    validate_trust,
+)
 from ..utils.logger import ModuleLogger
 
 logger = ModuleLogger("PluginPackage")
@@ -115,6 +122,14 @@ class ExternalPluginManifest:
     license: str = ""
     dependencies: List[str] = field(default_factory=list)
     python_dependencies: List[str] = field(default_factory=list)
+    #: 插件申请的信任级别（low/high）；低信任插件默认降权运行
+    trust: str = TRUST_LOW
+    #: 插件申请的能力清单（需高信任度生效）
+    permissions: List[str] = field(default_factory=list)
+    #: 插件期望的隔离模式（inprocess/process），留空跟随全局配置
+    isolation: str = ""
+    #: 进程隔离资源限制（可选，覆盖全局默认）
+    limits: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, raw: Any) -> "ExternalPluginManifest":
@@ -142,6 +157,30 @@ class ExternalPluginManifest:
                 value = ""
             if not isinstance(value, str):
                 raise PluginManifestError(f"manifest.{key} 必须是字符串")
+        try:
+            trust = validate_trust(raw.get("trust", TRUST_LOW), field_name="manifest.trust")
+        except ValueError as exc:
+            raise PluginManifestError(str(exc)) from exc
+        try:
+            permissions = normalize_permissions(
+                raw.get("permissions"), field_name="manifest.permissions"
+            )
+        except ValueError as exc:
+            raise PluginManifestError(str(exc)) from exc
+        raw_isolation = raw.get("isolation", "")
+        if raw_isolation in (None, ""):
+            isolation = ""
+        else:
+            try:
+                isolation = validate_isolation(raw_isolation, field_name="manifest.isolation")
+            except ValueError as exc:
+                raise PluginManifestError(str(exc)) from exc
+        raw_limits = raw.get("limits", {})
+        if raw_limits is None:
+            raw_limits = {}
+        if not isinstance(raw_limits, dict):
+            raise PluginManifestError("manifest.limits 必须是对象")
+        limits = IsolationLimits.from_dict(raw_limits).to_dict()
         return cls(
             name=name,
             entry=entry,
@@ -157,6 +196,10 @@ class ExternalPluginManifest:
             python_dependencies=_string_list(
                 raw.get("python_dependencies"), "python_dependencies"
             ),
+            trust=trust,
+            permissions=permissions,
+            isolation=isolation,
+            limits=limits,
         )
 
     def to_stored_dict(self) -> Dict[str, Any]:
@@ -171,6 +214,9 @@ class ExternalPluginManifest:
             "license": self.license,
             "entry": self.entry,
             "dependencies": list(self.dependencies),
+            "permissions": list(self.permissions),
+            "trust": self.trust,
+            "isolation": self.isolation or "inprocess",
         }
 
 
@@ -534,28 +580,53 @@ def stage_package_source(source: Path, root_dir: Path) -> Path:
 
 
 class PluginStateStore:
-    """记录外部插件的启用/禁用状态（原子写入 JSON）。"""
+    """记录外部插件的启用/禁用与信任级别覆盖（原子写入 JSON，0600）。"""
 
     def __init__(self, path: Path):
         self.path = Path(path)
 
-    def _load(self) -> Set[str]:
+    @staticmethod
+    def _empty() -> Dict[str, Any]:
+        return {"version": 2, "disabled": [], "trust": {}}
+
+    def _load_data(self) -> Dict[str, Any]:
         if not self.path.is_file():
-            return set()
+            return self._empty()
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             logger.warning(f"插件状态文件损坏，按空状态处理: {self.path} ({exc})")
-            return set()
-        disabled = data.get("disabled") if isinstance(data, dict) else None
-        if not isinstance(disabled, list):
-            return set()
-        return {str(item) for item in disabled if isinstance(item, str) and item}
+            return self._empty()
+        if not isinstance(data, dict):
+            return self._empty()
+        disabled = data.get("disabled")
+        disabled_list = (
+            sorted({str(item) for item in disabled if isinstance(item, str) and item})
+            if isinstance(disabled, list)
+            else []
+        )
+        trust_raw = data.get("trust")
+        trust: Dict[str, str] = {}
+        if isinstance(trust_raw, dict):
+            for name, level in trust_raw.items():
+                if not isinstance(name, str) or not name:
+                    continue
+                if isinstance(level, str) and level in ("low", "high"):
+                    trust[name] = level
+        return {"version": 2, "disabled": disabled_list, "trust": trust}
 
-    def _save(self, disabled: Set[str]) -> None:
+    def _save_data(self, data: Dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(
-            {"version": 1, "disabled": sorted(disabled)},
+            {
+                "version": 2,
+                "disabled": sorted(set(data.get("disabled", []))),
+                "trust": {
+                    name: level
+                    for name, level in sorted((data.get("trust") or {}).items())
+                    if level in ("low", "high")
+                },
+            },
             ensure_ascii=False,
             indent=2,
         )
@@ -579,23 +650,67 @@ class PluginStateStore:
             raise
 
     def disabled(self) -> Set[str]:
-        return self._load()
+        return set(self._load_data()["disabled"])
 
     def is_disabled(self, plugin_name: str) -> bool:
-        return plugin_name in self._load()
+        return plugin_name in self.disabled()
 
     def set_disabled(self, plugin_name: str, disabled: bool) -> None:
-        current = self._load()
+        data = self._load_data()
+        current = set(data["disabled"])
         changed = (plugin_name not in current) if disabled else (plugin_name in current)
         if disabled:
             current.add(plugin_name)
         else:
             current.discard(plugin_name)
         if changed:
-            self._save(current)
+            data["disabled"] = sorted(current)
+            self._save_data(data)
 
-    def remove(self, plugin_name: str) -> None:
-        current = self._load()
+    def clear_disabled(self, plugin_name: str) -> None:
+        """清除禁用标记，但保留管理员信任覆盖。"""
+        data = self._load_data()
+        current = set(data["disabled"])
         if plugin_name in current:
             current.discard(plugin_name)
-            self._save(current)
+            data["disabled"] = sorted(current)
+            self._save_data(data)
+
+    def trust_overrides(self) -> Dict[str, str]:
+        return dict(self._load_data()["trust"])
+
+    def trust_override(self, plugin_name: str) -> Optional[str]:
+        return self._load_data()["trust"].get(plugin_name)
+
+    def set_trust(self, plugin_name: str, trust: Optional[str]) -> None:
+        """设置/清除管理员信任级别覆盖。``trust=None`` 清除覆盖。"""
+        if trust is not None and trust not in ("low", "high"):
+            raise ValueError(f"trust 必须是 'low'、'high' 或 None: {trust!r}")
+        data = self._load_data()
+        trust_map = dict(data.get("trust") or {})
+        if trust is None:
+            if plugin_name in trust_map:
+                del trust_map[plugin_name]
+                data["trust"] = trust_map
+                self._save_data(data)
+            return
+        if trust_map.get(plugin_name) != trust:
+            trust_map[plugin_name] = trust
+            data["trust"] = trust_map
+            self._save_data(data)
+
+    def remove(self, plugin_name: str) -> None:
+        data = self._load_data()
+        changed = False
+        current = set(data["disabled"])
+        if plugin_name in current:
+            current.discard(plugin_name)
+            data["disabled"] = sorted(current)
+            changed = True
+        trust_map = dict(data.get("trust") or {})
+        if plugin_name in trust_map:
+            del trust_map[plugin_name]
+            data["trust"] = trust_map
+            changed = True
+        if changed:
+            self._save_data(data)

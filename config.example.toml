@@ -48,8 +48,21 @@ enabled = false
 # 相对路径按进程当前工作目录解析；目录不存在时自动跳过。
 # 可用环境变量 NEOBOT_PLUGIN_DIRS 覆盖（逗号分隔多个目录）。
 dirs = ["plugins"]
-# 启用/禁用/回滚所需状态文件；留空使用 src/neobot/core/data/plugins_state.json
+# 启用/禁用/信任覆盖所需状态文件；留空使用 src/neobot/core/data/plugins_state.json
 state_file = ""
+# 外部插件默认隔离模式：
+#   "inprocess" — 同进程运行，但受能力守卫约束（低信任插件默认降权）
+#   "process"   — 在独立子进程中运行，崩溃/超时/资源与凭证均与主进程隔离
+# manifest.json 的 isolation 可显式声明 "process"；此处为 "process" 时强制所有外部插件进程隔离。
+default_isolation = "inprocess"
+# 为 true 时 manifest 的 trust="high" 仅视为申请，需管理员 /plugin trust 审批
+require_trust_approval = false
+# 进程隔离插件资源限制（可在 manifest.limits 中按插件覆盖）
+process_timeout_seconds = 10.0
+process_start_timeout_seconds = 15.0
+process_memory_mb = 512
+process_cpu_seconds = 30
+process_open_files = 128
 
 [birthday]
 # 每天这个钟点（Asia/Shanghai）给本群过生日的人一句祝福。只存月-日。

@@ -256,11 +256,24 @@ class PluginsModel(BaseModel):
 
     dirs: 外部独立插件包目录列表（每个插件为独立目录，含 manifest.json），
           相对路径按进程当前工作目录解析；不存在的目录会被跳过。
-    state_file: 外部插件启用/禁用状态文件路径，留空时使用
+    state_file: 外部插件启用/禁用/信任状态文件路径，留空时使用
                 src/neobot/core/data/plugins_state.json。
+    default_isolation: 外部插件默认隔离模式：``inprocess``（进程内能力守卫）
+                       或 ``process``（独立子进程）。配置为 ``process`` 时优先于
+                       manifest 中的 ``inprocess`` 声明。
+    require_trust_approval: 为 True 时 manifest 声明的 ``trust = "high"`` 仅视为
+                            申请，需管理员通过 ``/plugin trust`` 审批后才生效。
+    process_*: 进程隔离插件的默认资源限制（manifest.limits 可覆盖）。
     """
     dirs: List[str] = Field(default_factory=lambda: ["plugins"])
     state_file: str = ""
+    default_isolation: str = "inprocess"
+    require_trust_approval: bool = False
+    process_timeout_seconds: float = 10.0
+    process_start_timeout_seconds: float = 15.0
+    process_memory_mb: int = 512
+    process_cpu_seconds: int = 30
+    process_open_files: int = 128
 
 class ImageManagerModel(BaseModel):
     """

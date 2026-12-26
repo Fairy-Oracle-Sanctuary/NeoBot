@@ -8,5 +8,8 @@
   "author": "your-name",
   "license": "MIT",
   "dependencies": [],
-  "python_dependencies": []
+  "python_dependencies": [],
+  "trust": "low",
+  "permissions": [],
+  "isolation": "process"
 }

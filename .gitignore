@@ -164,6 +164,7 @@ ca/
 /src/neobot/core/data/permissions.json.*
 /src/neobot/core/data/admin.json
 /src/neobot/core/data/plugins_state.json
+/src/neobot/core/data/plugin_data/
 
 # 外部插件包（运行时安装/独立发布，不随框架主仓提交）
 /plugins/

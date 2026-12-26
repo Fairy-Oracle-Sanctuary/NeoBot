@@ -143,8 +143,10 @@ def _print_packages(roots: List[Path], state: PluginStateStore) -> None:
     for name in sorted(packages):
         package = packages[name]
         status = "禁用" if name in dual_disabled else "启用"
+        iso = package.manifest.isolation or "default"
         print(
             f"{package.name:<24} v{package.manifest.version:<10} [{status}] "
+            f"trust={package.manifest.trust} isolation={iso} "
             f"{package.manifest.entry}  {package.root_dir}"
         )
 
@@ -162,7 +164,9 @@ def cmd_info(args) -> int:
     if package is None:
         print(f"未安装外部插件: {args.name}", file=sys.stderr)
         return 1
-    disabled = PluginStateStore(_resolve_state_file(args.state_file)).is_disabled(args.name)
+    state = PluginStateStore(_resolve_state_file(args.state_file))
+    disabled = state.is_disabled(args.name)
+    effective_trust = state.trust_override(args.name) or package.manifest.trust
     info = {
         "name": package.name,
         "version": package.manifest.version,
@@ -172,6 +176,13 @@ def cmd_info(args) -> int:
         "entry": package.manifest.entry,
         "dependencies": package.manifest.dependencies,
         "python_dependencies": package.manifest.python_dependencies,
+        "trust_requested": package.manifest.trust,
+        "trust_override": state.trust_override(args.name),
+        "trust_effective": effective_trust,
+        "permissions": package.manifest.permissions,
+        "capabilities": package.manifest.permissions if effective_trust == "high" else [],
+        "isolation": package.manifest.isolation or "inprocess",
+        "limits": package.manifest.limits,
         "disabled": disabled,
         "root_dir": str(package.root_dir),
     }
@@ -199,7 +210,7 @@ def cmd_install(args) -> int:
             raise PluginPackageConflictError(f"外部插件 {package.name} 已安装，请使用 update")
         staging.replace(target)
         staging = None
-        PluginStateStore(_resolve_state_file(args.state_file)).remove(package.name)
+        PluginStateStore(_resolve_state_file(args.state_file)).clear_disabled(package.name)
         print(f"已安装 {package.name} v{package.manifest.version} -> {target}")
         print("运行中的机器人会自动检测并加载该插件；离线环境下重启后生效。")
         return 0
@@ -292,6 +303,23 @@ def cmd_disable(args) -> int:
     return 0
 
 
+def cmd_trust(args) -> int:
+    roots = _resolve_dirs(args.dir)
+    packages, _ = scan_packages(roots)
+    if args.name not in packages:
+        print(f"未安装外部插件: {args.name}", file=sys.stderr)
+        return 1
+    level = args.level.lower()
+    if level == "default":
+        level = None
+    state = PluginStateStore(_resolve_state_file(args.state_file))
+    state.set_trust(args.name, level)
+    effective = level or packages[args.name].manifest.trust
+    print(f"已设置 {args.name} 信任级别覆盖为 {args.level}（生效信任={effective}）")
+    print("运行中请执行 /plugin trust 或 /plugin reload 使其生效。")
+    return 0
+
+
 def cmd_verify(args) -> int:
     roots = _resolve_dirs(args.dir)
     packages, _ = scan_packages(roots)
@@ -341,6 +369,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_disable = sub.add_parser("disable", help="禁用插件")
     p_disable.add_argument("name")
     p_disable.set_defaults(func=cmd_disable)
+
+    p_trust = sub.add_parser("trust", help="设置/清除插件信任级别覆盖")
+    p_trust.add_argument("name")
+    p_trust.add_argument("level", choices=["low", "high", "default"])
+    p_trust.set_defaults(func=cmd_trust)
 
     p_verify = sub.add_parser("verify", help="按索引校验插件包完整性")
     p_verify.add_argument("name")

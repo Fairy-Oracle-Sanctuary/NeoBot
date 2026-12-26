@@ -223,6 +223,24 @@ class Config:
             state_env = env_loader.get('NEOBOT_PLUGINS_STATE_FILE')
             if state_env:
                 plugin_config['state_file'] = state_env
+            isolation_env = env_loader.get('NEOBOT_PLUGIN_ISOLATION')
+            if isolation_env:
+                plugin_config['default_isolation'] = isolation_env.strip().lower()
+            require_env = env_loader.get_bool('NEOBOT_PLUGIN_REQUIRE_TRUST_APPROVAL', None)
+            if require_env is not None:
+                plugin_config['require_trust_approval'] = require_env
+            timeout_env = env_loader.get('NEOBOT_PLUGIN_PROCESS_TIMEOUT')
+            if timeout_env:
+                try:
+                    plugin_config['process_timeout_seconds'] = float(timeout_env)
+                except (TypeError, ValueError):
+                    pass
+            memory_env = env_loader.get('NEOBOT_PLUGIN_PROCESS_MEMORY_MB')
+            if memory_env:
+                try:
+                    plugin_config['process_memory_mb'] = int(memory_env)
+                except (TypeError, ValueError):
+                    pass
 
         # 日志配置
         if 'logging' in raw_config or env_loader.get('LOG_RETENTION_DAYS'):

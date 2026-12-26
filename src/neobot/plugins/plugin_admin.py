@@ -9,6 +9,7 @@
 /plugin enable <name>             启用外部插件（持久化）
 /plugin disable <name>            禁用外部插件（持久化）
 /plugin reload <name>             热重载外部插件（或内置插件）
+/plugin trust <name> <low|high|default>  设置/清除插件信任级别（热重载生效）
 /plugin sync                      重新同步外部插件目录
 """
 from __future__ import annotations
@@ -37,9 +38,10 @@ plugin_manifest = define_plugin(
         "/plugin enable <name>\n"
         "/plugin disable <name>\n"
         "/plugin reload <name>\n"
+        "/plugin trust <name> <low|high|default>\n"
         "/plugin sync"
     ),
-    version="0.1.0",
+    version="0.2.0",
     author="NeoBot",
 )
 
@@ -47,8 +49,12 @@ plugin_manifest = define_plugin(
 def _format_plugin_line(item: dict) -> str:
     state = "已加载" if item.get("loaded") else ("已禁用" if item.get("disabled") else "未加载")
     deps = f" 依赖={','.join(item['dependencies'])}" if item.get("dependencies") else ""
+    trust = item.get("trust_effective", item.get("trust_requested", "low"))
+    isolation = item.get("isolation", "inprocess")
+    caps = ",".join(item.get("capabilities") or []) or "默认"
     return (
         f"- {item['name']} v{item['version']} [{state}]"
+        f" [信任={trust} 隔离={isolation} 权限={caps}]"
         f" ({item.get('description') or '无描述'}){deps}"
     )
 
@@ -92,6 +98,13 @@ async def handle_plugin_command(bot: Bot, event: MessageEvent, args: list[str]):
             f"契约版本：{item['api_version']}\n"
             f"插件依赖：{', '.join(item['dependencies']) or '无'}\n"
             f"Python 依赖：{', '.join(item['python_dependencies']) or '无'}\n"
+            f"声明信任：{item.get('trust_requested', 'low')}"
+            f"（管理员覆盖：{item.get('trust_override') or '无'}，"
+            f"生效：{item.get('trust_effective', 'low')}）\n"
+            f"申请权限：{', '.join(item.get('permissions') or []) or '无'}\n"
+            f"已授予能力：{', '.join(item.get('capabilities') or []) or '无（仅自身目录只读+专属数据目录）'}\n"
+            f"隔离模式：{item.get('isolation', 'inprocess')}"
+            f"{'（独立进程运行中）' if item.get('process_alive') else ''}\n"
             f"状态：{'已加载' if item['loaded'] else '未加载'}"
             f"{'（已禁用）' if item['disabled'] else ''}\n"
             f"目录：{item['root_dir']}"
@@ -179,4 +192,24 @@ async def handle_plugin_command(bot: Bot, event: MessageEvent, args: list[str]):
             await event.reply(f"❌ 重载失败：{name}")
         return
 
-    await event.reply(f"未知子命令：{sub}（可用：list/info/install/update/uninstall/enable/disable/reload/sync）")
+    if sub == "trust":
+        if len(rest) < 2:
+            await event.reply("用法：/plugin trust <name> <low|high|default>")
+            return
+        name, level = rest[0], rest[1].lower()
+        if level not in ("low", "high", "default"):
+            await event.reply("信任级别只能是 low、high 或 default（清除覆盖）")
+            return
+        try:
+            await plugin_manager.set_plugin_trust(name, None if level == "default" else level)
+            await event.reply(
+                f"✅ 已将 {name} 的信任级别设置为 {level}"
+                + ("（已热重载生效）" if level else "")
+            )
+        except Exception as exc:
+            await event.reply(f"❌ 设置信任级别失败：{exc}")
+        return
+
+    await event.reply(
+        f"未知子命令：{sub}（可用：list/info/install/update/uninstall/enable/disable/reload/trust/sync）"
+    )

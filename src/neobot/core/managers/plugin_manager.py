@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import functools
 import importlib
 import importlib.util
 import inspect
@@ -21,6 +22,18 @@ from .command_manager import CommandManager
 from ..utils.exceptions import SyncHandlerError, PluginLoadError, PluginReloadError, PluginNotFoundError
 from ..utils.logger import logger, ModuleLogger
 from ..utils.singleton import Singleton
+from ..isolation.guard import clear_denials, plugin_scope
+from ..isolation.policy import (
+    ISOLATION_PROCESS,
+    IsolationLimits,
+    IsolationPolicy,
+    build_policy,
+)
+from ..isolation.process_host import (
+    ProcessPluginHost,
+    apply_process_actions,
+    serialize_event,
+)
 from .command_manager import matcher as command_manager
 from .plugin_package import (
     PluginDependencyError,
@@ -82,6 +95,10 @@ class PluginManager(Singleton):
         self._hooks_started: bool = False
         # 外部插件目录的性能计时/错误信息
         self._external_errors: List[Tuple[Path, str]] = []
+        # 外部插件隔离策略：模块名 -> 生效策略
+        self._isolation_policies: Dict[str, IsolationPolicy] = {}
+        # 进程隔离宿主：模块名 -> ProcessPluginHost
+        self._process_hosts: Dict[str, ProcessPluginHost] = {}
 
         if command_manager:
             self._command_manager = command_manager
@@ -168,6 +185,249 @@ class PluginManager(Singleton):
             return PluginStateStore(path)
         return PluginStateStore(self._default_state_file())
 
+    # ------------------------------------------------------------------
+    # 外部独立插件包：隔离策略与信任治理
+    # ------------------------------------------------------------------
+
+    def _plugins_config(self):
+        try:
+            from ..config_loader import global_config
+
+            return getattr(global_config, "plugins", None)
+        except Exception:
+            return None
+
+    def _plugin_data_dir(self, package_name: str) -> Path:
+        base = self._state_store().path.parent
+        return base / "plugin_data" / package_name
+
+    def _build_isolate_policy(self, package: PluginPackage) -> IsolationPolicy:
+        """根据 manifest、管理员状态覆盖与全局配置计算外部插件生效隔离策略。"""
+        cfg = self._plugins_config()
+        manifest = package.manifest
+        data_dir = self._plugin_data_dir(package.name)
+        config_isolation = str(getattr(cfg, "default_isolation", "inprocess") or "inprocess")
+        if config_isolation not in ("inprocess", "process"):
+            config_isolation = "inprocess"
+        require_approval = bool(getattr(cfg, "require_trust_approval", False))
+        base_limits = {
+            "timeout_seconds": float(getattr(cfg, "process_timeout_seconds", 10.0) or 10.0),
+            "start_timeout_seconds": float(
+                getattr(cfg, "process_start_timeout_seconds", 15.0) or 15.0
+            ),
+            "memory_mb": int(getattr(cfg, "process_memory_mb", 512) or 512),
+            "cpu_seconds": int(getattr(cfg, "process_cpu_seconds", 30) or 30),
+            "open_files": int(getattr(cfg, "process_open_files", 128) or 128),
+        }
+        merged_limits = dict(base_limits)
+        merged_limits.update(manifest.limits or {})
+        limits = IsolationLimits.from_dict(merged_limits)
+        return build_policy(
+            plugin_name=package.name,
+            plugin_root=str(package.root_dir),
+            data_dir=str(data_dir),
+            manifest_trust=manifest.trust,
+            manifest_permissions=manifest.permissions,
+            manifest_isolation=manifest.isolation,
+            trust_override=self._state_store().trust_override(package.name),
+            require_trust_approval=require_approval,
+            config_isolation=config_isolation,
+            limits=limits,
+        )
+
+    @staticmethod
+    def _parse_permission(raw: Any):
+        if raw is None:
+            return None
+        from ..permission import Permission
+
+        if isinstance(raw, Permission):
+            return raw
+        try:
+            return Permission(raw)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _scoped_handler(func, policy: IsolationPolicy):
+        """为进程内外部插件处理器包上隔离作用域（保留原函数签名）。"""
+        if getattr(func, "_neobot_isolation_wrapped", False):
+            return func
+        if inspect.iscoroutinefunction(func):
+            @functools.wraps(func)
+            async def async_wrapper(*args, **kwargs):
+                with plugin_scope(policy):
+                    return await func(*args, **kwargs)
+
+            async_wrapper._neobot_isolation_wrapped = True  # type: ignore[attr-defined]
+            return async_wrapper
+
+        @functools.wraps(func)
+        def sync_wrapper(*args, **kwargs):
+            with plugin_scope(policy):
+                return func(*args, **kwargs)
+
+        sync_wrapper._neobot_isolation_wrapped = True  # type: ignore[attr-defined]
+        return sync_wrapper
+
+    def _wrap_inprocess_plugin_handlers(self, module_name: str, policy: IsolationPolicy) -> None:
+        """把已注册的进程内外部插件处理器统一包进能力守卫作用域。"""
+        prefixes = (module_name, module_name + ".")
+        mh = self.command_manager.message_handler
+
+        def matches(owner: Any) -> bool:
+            return isinstance(owner, str) and (
+                owner == module_name or owner.startswith(prefixes[1])
+            )
+
+        def wrap_entry(entry: Dict[str, Any]) -> None:
+            if isinstance(entry, dict) and matches(entry.get("plugin_name")):
+                func = entry.get("func")
+                if callable(func):
+                    entry["func"] = self._scoped_handler(func, policy)
+
+        for info in mh.commands.values():
+            wrap_entry(info)
+        for info in mh.message_handlers:
+            wrap_entry(info)
+        for bucket in mh.platform_commands.values():
+            for info in bucket.values():
+                wrap_entry(info)
+        for bucket in mh.platform_handlers.values():
+            for info in bucket:
+                wrap_entry(info)
+        for handler in (self.command_manager.notice_handler, self.command_manager.request_handler):
+            for info in handler.handlers:
+                wrap_entry(info)
+
+    def _make_process_proxy(self, module_name: str, host: ProcessPluginHost, handler_id: str):
+        plugin_logger = self.logger
+
+        async def proxy(bot=None, event=None, args=None, permission_granted=None, ctx=None):
+            target = event if event is not None else ctx
+            try:
+                result = await host.invoke(
+                    handler_id,
+                    serialize_event(target),
+                    list(args or []),
+                    permission_granted,
+                )
+            except Exception as exc:
+                plugin_logger.error(f"隔离插件 {module_name} 执行失败: {type(exc).__name__}: {exc}")
+                return False
+            if not result.get("ok"):
+                error = result.get("error") or "未知错误"
+                plugin_logger.error(f"隔离插件 {module_name} 处理器执行出错: {error}")
+                return False
+            await apply_process_actions(result.get("actions"), target, bot, plugin_logger)
+            return bool(result.get("consumed"))
+
+        proxy._neobot_isolation_wrapped = True  # type: ignore[attr-defined]
+        return proxy
+
+    def _register_process_handlers(
+        self, module_name: str, host: ProcessPluginHost, ready: Dict[str, Any]
+    ) -> None:
+        """把隔离进程暴露的处理器注册为父进程中的代理处理器。"""
+        mh = self.command_manager.message_handler
+        for item in ready.get("handlers") or []:
+            kind = item.get("kind")
+            meta = item.get("meta") or {}
+            handler_id = item.get("id")
+            if not handler_id or not kind:
+                continue
+            proxy = self._make_process_proxy(module_name, host, handler_id)
+            if kind == "command":
+                for name in meta.get("names") or []:
+                    mh.commands[name] = {
+                        "func": proxy,
+                        "permission": self._parse_permission(meta.get("permission")),
+                        "override_permission_check": bool(
+                            meta.get("override_permission_check", False)
+                        ),
+                        "plugin_name": module_name,
+                    }
+            elif kind == "platform_command":
+                for platform in meta.get("platforms") or []:
+                    bucket = mh.platform_commands.setdefault(platform, {})
+                    for name in meta.get("names") or []:
+                        bucket[name] = {
+                            "func": proxy,
+                            "permission": self._parse_permission(meta.get("permission")),
+                            "override_permission_check": bool(
+                                meta.get("override_permission_check", False)
+                            ),
+                            "plugin_name": module_name,
+                        }
+            elif kind == "on_message":
+                mh.message_handlers.append(
+                    {
+                        "func": proxy,
+                        "plugin_name": module_name,
+                        "priority": meta.get("priority", 10),
+                        "block": bool(meta.get("block", False)),
+                    }
+                )
+            elif kind == "platform_message":
+                for platform in meta.get("platforms") or []:
+                    mh.platform_handlers.setdefault(platform, []).append(
+                        {
+                            "func": proxy,
+                            "plugin_name": module_name,
+                            "priority": meta.get("priority", 10),
+                            "block": bool(meta.get("block", False)),
+                        }
+                    )
+            elif kind == "on_notice":
+                self.command_manager.notice_handler.handlers.append(
+                    {
+                        "type": meta.get("notice_type"),
+                        "func": proxy,
+                        "plugin_name": module_name,
+                    }
+                )
+            elif kind == "on_request":
+                self.command_manager.request_handler.handlers.append(
+                    {
+                        "type": meta.get("request_type"),
+                        "func": proxy,
+                        "plugin_name": module_name,
+                    }
+                )
+
+    async def set_plugin_trust(self, name: str, trust: Optional[str]) -> bool:
+        """设置/清除外部插件的信任级别覆盖并热重载（None 表示恢复 manifest 默认）。"""
+        package = self.get_external_package(name)
+        if package is None:
+            raise PluginNotFoundError(plugin_name=name, message="未安装该外部插件")
+        if trust not in (None, "low", "high"):
+            raise ValueError(f"trust 必须是 'low'、'high' 或 None: {trust!r}")
+        state = self._state_store()
+        previous = state.trust_override(package.name)
+        state.set_trust(package.name, trust)
+        module_name = package.module_name
+        if module_name not in self.loaded_plugins:
+            return True
+        try:
+            await self._unload_external_runtime(package, invoke_hooks=True)
+            self._load_external_package(package)
+            if self._hooks_started:
+                await self._invoke_lifecycle_hooks(module_name, "startup")
+        except Exception:
+            state.set_trust(package.name, previous)
+            try:
+                self._purge_plugin_runtime(module_name)
+                self._load_external_package(package)
+                if self._hooks_started:
+                    await self._invoke_lifecycle_hooks(module_name, "startup")
+            except Exception:
+                self.logger.exception(f"恢复插件 {package.name} 原信任策略失败")
+            raise
+        self.logger.success(
+            f"外部插件 {package.name} 信任级别已更新为 {trust or 'manifest 默认'}"
+        )
+        return True
+
     def _loaded_plugin_names(self) -> Set[str]:
         """当前已加载插件可被依赖引用的名字集合（模块 stem 与 manifest.name）。"""
         names = {module.rsplit(".", 1)[-1] for module in self.loaded_plugins}
@@ -212,6 +472,17 @@ class PluginManager(Singleton):
 
     def _purge_plugin_runtime(self, module_name: str) -> None:
         """仅清理运行时注册状态（不调用生命周期关闭钩子）。"""
+        host = self._process_hosts.pop(module_name, None)
+        if host is not None:
+            try:
+                host.terminate_sync()
+            except Exception:
+                pass
+        self._isolation_policies.pop(module_name, None)
+        try:
+            clear_denials(module_name.rsplit(".", 1)[-1])
+        except Exception:
+            pass
         try:
             self.command_manager.unload_plugin(module_name)
         except Exception:
@@ -269,6 +540,10 @@ class PluginManager(Singleton):
 
     def _load_external_package(self, package: PluginPackage) -> None:
         """导入并加载一个外部插件包（同步，不负责启动钩子/关闭钩子）。"""
+        # 预先完成契约命名空间导入：避免插件在隔离作用域内首次导入 plugin_api 时
+        # 触发其内部 core 模块加载而被能力守卫误拦截
+        import neobot.plugin_api  # noqa: F401
+
         from ...plugin_api._checker import scan_plugin_directory
         from ...plugin_api.manifest import resolve_manifest
 
@@ -284,6 +559,11 @@ class PluginManager(Singleton):
             )
         self.command_manager.unload_plugin(module_name)
         self._purge_plugin_runtime(module_name)
+        policy = self._build_isolate_policy(package)
+        if policy.isolation == ISOLATION_PROCESS:
+            self._load_external_process(package, policy)
+            return
+        self._isolation_policies[module_name] = policy
 
         spec = importlib.util.spec_from_file_location(
             module_name,
@@ -291,6 +571,7 @@ class PluginManager(Singleton):
             submodule_search_locations=[str(package.root_dir)],
         )
         if spec is None or spec.loader is None:
+            self._isolation_policies.pop(module_name, None)
             raise PluginLoadError(
                 plugin_name=module_name,
                 message=f"无法为插件入口创建模块 spec: {package.entry_path}",
@@ -304,7 +585,8 @@ class PluginManager(Singleton):
             except Exception:
                 pass
         try:
-            spec.loader.exec_module(module)
+            with plugin_scope(policy):
+                spec.loader.exec_module(module)
             declared = resolve_manifest(module)
             declared_name = getattr(declared, "name", None)
             if declared_name is None and isinstance(declared, dict):
@@ -323,6 +605,7 @@ class PluginManager(Singleton):
                     f"{package.manifest.version} 不一致，以 manifest.json 为准"
                 )
         except PluginLoadError:
+            self._purge_plugin_runtime(module_name)
             raise
         except Exception as exc:
             self._purge_plugin_runtime(module_name)
@@ -336,8 +619,56 @@ class PluginManager(Singleton):
             self.command_manager.plugins[module_name] = package.stored_manifest()
         except Exception:
             pass
+        self._wrap_inprocess_plugin_handlers(module_name, policy)
         self.loaded_plugins.add(module_name)
         self.external_packages[package.name] = package
+        if policy.is_low_trust():
+            self.logger.info(
+                f"外部插件 {package.name} 以低信任模式运行（进程内能力守卫，"
+                f"已授予权限: {', '.join(sorted(policy.capabilities)) or '无'}）"
+            )
+
+    def _load_external_process(self, package: PluginPackage, policy: IsolationPolicy) -> None:
+        """在独立子进程中加载外部插件（进程级隔离）。"""
+        module_name = package.module_name
+        host = ProcessPluginHost(package.name, policy, package.manifest.entry, self.logger)
+        try:
+            ready = host.start()
+            manifest_info = ready.get("manifest") or {}
+            declared_name = manifest_info.get("name")
+            if declared_name and declared_name != package.name:
+                raise PluginManifestError(
+                    f"插件模块声明的 name={declared_name!r} 与 manifest.json 的 {package.name!r} 不一致"
+                )
+            self._isolation_policies[module_name] = policy
+            self._process_hosts[module_name] = host
+            self._register_process_handlers(module_name, host, ready)
+            try:
+                self.command_manager.plugins[module_name] = package.stored_manifest()
+            except Exception:
+                pass
+        except PluginLoadError:
+            host.terminate_sync()
+            self._isolation_policies.pop(module_name, None)
+            self._process_hosts.pop(module_name, None)
+            raise
+        except Exception as exc:
+            host.terminate_sync()
+            self._isolation_policies.pop(module_name, None)
+            self._process_hosts.pop(module_name, None)
+            self.command_manager.unload_plugin(module_name)
+            raise PluginLoadError(
+                plugin_name=module_name,
+                message=f"外部插件 {package.name} 进程隔离加载失败: {type(exc).__name__}: {exc}",
+                original_error=exc,
+            ) from exc
+        self.loaded_plugins.add(module_name)
+        self.external_packages[package.name] = package
+        self.logger.info(
+            f"外部插件 {package.name} 已在独立进程运行 (PID {host.pid}, "
+            f"隔离模式=process, 信任={policy.trust}, "
+            f"权限: {', '.join(sorted(policy.capabilities)) or '无'})"
+        )
 
     def _load_external_packages(self) -> None:
         """扫描并加载外部插件目录中的独立插件包（启动时调用）。"""
@@ -396,10 +727,17 @@ class PluginManager(Singleton):
                 self.logger.log_custom_exception(error)
 
     async def _unload_external_runtime(self, package: PluginPackage, *, invoke_hooks: bool = True) -> None:
-        """卸载外部插件运行时（关闭钩子 + 清理处理器/钩子/模块）。"""
+        """卸载外部插件运行时（关闭钩子 + 清理处理器/钩子/模块/隔离进程）。"""
         module_name = package.module_name
         if invoke_hooks and module_name in self.loaded_plugins:
             await self._invoke_lifecycle_hooks(module_name, "shutdown")
+        host = self._process_hosts.get(module_name)
+        if host is not None:
+            try:
+                await host.aclose()
+            except Exception:
+                host.terminate_sync()
+            self._process_hosts.pop(module_name, None)
         self._purge_plugin_runtime(module_name)
 
     def get_external_package(self, name_or_module: str) -> Optional[PluginPackage]:
@@ -429,11 +767,22 @@ class PluginManager(Singleton):
             if name not in merged or not merged[name].root_dir.exists():
                 merged[name] = package
         disabled = self._state_store().disabled()
+        trust_overrides = self._state_store().trust_overrides()
         result: List[Dict[str, Any]] = []
         for name in sorted(merged):
             package = merged[name]
             disabled_flag = name in disabled
             loaded = package.module_name in self.loaded_plugins
+            try:
+                policy = self._build_isolate_policy(package)
+                trust_effective = policy.trust
+                capabilities = sorted(policy.capabilities)
+                isolation_mode = policy.isolation
+            except Exception:
+                trust_effective = package.manifest.trust
+                capabilities = []
+                isolation_mode = package.manifest.isolation or "inprocess"
+            host = self._process_hosts.get(package.module_name)
             result.append(
                 {
                     "name": package.name,
@@ -450,6 +799,14 @@ class PluginManager(Singleton):
                     "loaded": loaded,
                     "enabled": not disabled_flag,
                     "disabled": disabled_flag,
+                    "trust_requested": package.manifest.trust,
+                    "trust_override": trust_overrides.get(package.name),
+                    "trust_effective": trust_effective,
+                    "permissions": list(package.manifest.permissions),
+                    "capabilities": capabilities,
+                    "isolation": isolation_mode,
+                    "isolated_process": isolation_mode == ISOLATION_PROCESS,
+                    "process_alive": bool(host is not None and host.alive),
                 }
             )
         return result
@@ -534,7 +891,7 @@ class PluginManager(Singleton):
                 self.external_packages.pop(final_package.name, None)
                 shutil.rmtree(target, ignore_errors=True)
                 raise
-            self._state_store().remove(final_package.name)
+            self._state_store().clear_disabled(final_package.name)
             if self._hooks_started:
                 await self._invoke_lifecycle_hooks(final_package.module_name, "startup")
             self.logger.success(
@@ -616,7 +973,7 @@ class PluginManager(Singleton):
                 shutil.rmtree(backup, ignore_errors=True)
                 backup = None
             if should_load:
-                state.remove(old_package.name)
+                state.clear_disabled(old_package.name)
             self.logger.success(
                 f"外部插件 {old_package.name} 已更新到 v{final_package.manifest.version}"
             )
@@ -985,14 +1342,32 @@ class PluginManager(Singleton):
 
     async def _invoke_lifecycle_hooks(self, module_name: str, kind: str) -> None:
         """调用某模块的启动或关闭钩子。单个钩子失败不影响其余钩子。"""
+        label = "启动" if kind == "startup" else "关闭"
+        host = self._process_hosts.get(module_name)
+        if host is not None:
+            try:
+                errors = await host.lifecycle(kind)
+            except Exception as e:
+                self.logger.error(f"隔离插件 {module_name} {label}钩子执行失败: {e}")
+                return
+            for error in errors:
+                self.logger.error(f"隔离插件 {module_name} {label}钩子失败: {error}")
+            return
+
         from ...plugin_api.lifecycle import hooks_for
 
-        label = "启动" if kind == "startup" else "关闭"
+        policy = self._isolation_policies.get(module_name)
         for hook in hooks_for(module_name, kind):
             try:
-                result = hook()
-                if inspect.isawaitable(result):
-                    await result
+                if policy is not None:
+                    with plugin_scope(policy):
+                        result = hook()
+                        if inspect.isawaitable(result):
+                            await result
+                else:
+                    result = hook()
+                    if inspect.isawaitable(result):
+                        await result
             except Exception as e:
                 self.logger.exception(
                     f"插件 {module_name} {label}钩子 {getattr(hook, '__name__', hook)} 失败: {e}"

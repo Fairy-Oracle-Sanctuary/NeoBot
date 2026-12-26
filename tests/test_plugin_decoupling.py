@@ -70,6 +70,8 @@ def _write_package(
         "usage": f"/{cmd}",
         "author": "tester",
         "license": "MIT",
+        "trust": "high",
+        "permissions": ["filesystem_write"],
     }
     if manifest_extra:
         manifest.update(manifest_extra)
@@ -97,15 +99,24 @@ def manager(tmp_path):
     old_meta = dict(matcher.plugins)
     old_hooks_started = real._hooks_started
     old_errors = list(real._external_errors)
+    old_policies = dict(real._isolation_policies)
+    old_hosts = dict(real._process_hosts)
 
     real.external_packages = {}
     real.state_file = tmp_path / "state.json"
     real.set_external_dirs([tmp_path / "plugins"])
     real._hooks_started = False
     real._external_errors = []
+    real._isolation_policies = {}
+    real._process_hosts = {}
 
     yield real
 
+    for host in list(real._process_hosts.values()):
+        try:
+            host.terminate_sync()
+        except Exception:
+            pass
     for module_name in list(real.loaded_plugins - old_loaded):
         try:
             matcher.unload_plugin(module_name)
@@ -124,6 +135,8 @@ def manager(tmp_path):
     real.state_file = old_state_file
     real._hooks_started = old_hooks_started
     real._external_errors = old_errors
+    real._isolation_policies = old_policies
+    real._process_hosts = old_hosts
 
 
 # ---------------------------------------------------------------------------
