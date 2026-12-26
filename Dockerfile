@@ -44,7 +44,7 @@ ARG NEOBOT_UID=10001
 ARG NEOBOT_GID=10001
 RUN groupadd -g ${NEOBOT_GID} neobot \
     && useradd -u ${NEOBOT_UID} -g ${NEOBOT_GID} -m -s /usr/sbin/nologin neobot \
-    && mkdir -p /app/logs /app/src/neobot/core/data \
+    && mkdir -p /app/logs /app/plugins /app/src/neobot/core/data \
     && chown -R neobot:neobot /app /ms-playwright
 ARG COMMIT_SHA=unknown
 RUN echo "${COMMIT_SHA}" > /app/commit-sha \

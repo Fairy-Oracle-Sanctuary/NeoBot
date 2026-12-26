@@ -54,3 +54,12 @@ def clear_module_hooks(module_name: str) -> None:
     """移除某模块的全部生命周期钩子(测试与卸载时使用)。"""
     _startup.pop(module_name, None)
     _shutdown.pop(module_name, None)
+
+
+def clear_plugin_hooks(plugin_module_name: str) -> None:
+    """移除插件入口模块及其所有子模块的生命周期钩子。"""
+    sub_prefix = plugin_module_name + "."
+    for bucket in (_startup, _shutdown):
+        for key in list(bucket):
+            if key == plugin_module_name or key.startswith(sub_prefix):
+                bucket.pop(key, None)

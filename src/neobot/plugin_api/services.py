@@ -18,6 +18,7 @@ from __future__ import annotations
 from neobot.core.managers.bot_manager import bot_manager
 from neobot.core.managers.image_manager import image_manager
 from neobot.core.managers.permission_manager import permission_manager, require_admin
+from neobot.core.managers.plugin_manager import plugin_manager
 from neobot.core.managers.redis_manager import redis_manager
 from neobot.core.messaging.bus import message_bus
 from neobot.core.services.local_file_server import (
@@ -30,6 +31,7 @@ __all__ = [
     "redis_manager",
     "image_manager",
     "bot_manager",
+    "plugin_manager",
     "permission_manager",
     "require_admin",
     "message_bus",

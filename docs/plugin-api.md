@@ -101,7 +101,7 @@ async def shutdown():
 | 核心对象 | `Bot` | OneBot API 聚合入口(消息/群组/好友/账号/媒体) |
 | 权限 | `Permission` | 权限枚举(`USER` / `ADMIN` / `OPERATOR` ...) |
 | 基类 | `Plugin` / `SimplePlugin` | 类风格插件基类 |
-| 服务 | `redis_manager` / `image_manager` / `bot_manager` / `permission_manager` / `message_bus` | 框架服务单例(只读使用) |
+| 服务 | `redis_manager` / `image_manager` / `bot_manager` / `permission_manager` / `message_bus` / `plugin_manager` | 框架服务单例(只读使用；`plugin_manager` 热插拔管理方法见 `docs/plugin-packages.md`) |
 | 工具 | `download_to_local` / `get_local_file_server` / `run_in_thread_pool` / `input_validator` / `require_admin` | 常用能力 |
 | 配置 | `global_config` | 全局配置对象 |
 | 日志 | `logger` / `ModuleLogger` | 日志 |
@@ -139,5 +139,6 @@ async def shutdown():
 ## 7. 相关文档
 
 - `docs/plugin-development/` — 插件开发指南(已按契约写法更新)
+- `docs/plugin-packages.md` — 外部独立插件包、热插拔、完整性校验与 CLI 管理
 - `docs/adapter-architecture.md` — 适配器架构与平台感知注册
 - `ROADMAP.md` — 插件系统解耦路线图(本契约是 1.1 的落地)

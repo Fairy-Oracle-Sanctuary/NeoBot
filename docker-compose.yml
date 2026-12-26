@@ -3,10 +3,10 @@
 # 使用说明：
 #   容器默认以 10001:10001 运行，挂载的 config.toml / logs / 数据目录必须对该 UID 可读写：
 #   方案 A（推荐，与宿主机当前用户对齐）：先创建目录再启动
-#     mkdir -p logs src/neobot/core/data
+#     mkdir -p logs plugins src/neobot/core/data
 #     NEOBOT_UID=$(id -u) NEOBOT_GID=$(id -g) docker compose up -d --build
 #   方案 B（保持固定 UID 10001）：把宿主机文件/目录交给 10001
-#     sudo chown -R 10001:10001 logs src/neobot/core/data config.toml
+#     sudo chown -R 10001:10001 logs plugins src/neobot/core/data config.toml
 #     chmod 600 config.toml
 #   若不做任何对齐，容器可能无法读取 config.toml 或写入 logs/permissions.json。
 #
@@ -54,6 +54,8 @@ services:
       # 日志与运行时数据持久化（permissions.json 位于 src/neobot/core/data）
       - ./logs:/app/logs
       - ./src/neobot/core/data:/app/src/neobot/core/data
+      # 外部插件包（独立目录 + manifest.json，可通过 /plugin 指令或 scripts/plugin_manager.py 管理）
+      - ./plugins:/app/plugins
       # 不要挂载 docker.sock。[code_py] 默认关闭，生产上也没有 python-sandbox 镜像。
     logging:
       driver: json-file

@@ -2,6 +2,8 @@
 
 写插件是给 NEO Bot 添加功能的唯一方式，一个 Python 文件就是一个插件。（或者一个文件夹里边有 __init__.py）
 
+> 也可以把插件做成**外部独立插件包**放在 `plugins/<name>/`（`manifest.json` + 入口文件），独立版本化并支持运行期热插拔，详见 [外部独立插件包](../plugin-packages.md)。
+
 ## 1. 创建你的第一个插件
 
 在 `src/neobot/plugins/` 目录下，新建一个 `hello.py` 文件。

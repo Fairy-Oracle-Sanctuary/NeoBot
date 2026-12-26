@@ -39,10 +39,11 @@ def plugin_module_name_from_path(src_path: str) -> str | None:
     包目录里的 ``__init__.py`` 对应包模块本身（生命周期钩子挂在包上）。
     顶层 ``plugins/__init__.py`` 不参与热重载，避免把整个插件包重载一遍。
     """
-    if not src_path.endswith(".py"):
+    if not src_path.endswith(".py") or "__pycache__" in src_path:
         return None
-    if "__pycache__" in src_path or not src_path.startswith(PLUGIN_DIR):
-        return None
+    if not src_path.startswith(PLUGIN_DIR):
+        # 外部独立插件包（独立目录 + manifest.json）：按插件包目录解析模块名
+        return plugin_manager.module_name_for_external_path(src_path)
     relative_path = os.path.relpath(src_path, SRC_DIR)
     module_name = os.path.splitext(relative_path.replace(os.sep, "."))[0]
     if module_name.endswith(".__init__"):
@@ -178,12 +179,25 @@ async def main():
     event_handler = PluginReloadHandler(loop)
     observer = Observer()
     
+    watch_dirs: list[str] = []
     if os.path.exists(plugin_path):
-        observer.schedule(event_handler, plugin_path, recursive=True)
-        observer.start()
-        logger.info(f"已启动插件热重载监控: {plugin_path}")
+        watch_dirs.append(plugin_path)
     else:
         logger.warning(f"插件目录不存在 {plugin_path}")
+    for external_dir in plugin_manager.get_external_dirs():
+        try:
+            external_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.warning(f"无法创建外部插件目录 {external_dir}: {exc}")
+            continue
+        text_path = str(external_dir)
+        if text_path not in watch_dirs:
+            watch_dirs.append(text_path)
+    for watch_dir in watch_dirs:
+        observer.schedule(event_handler, watch_dir, recursive=True)
+    if watch_dirs:
+        observer.start()
+        logger.info(f"已启动插件热重载监控: {', '.join(watch_dirs)}")
 
     websocket_client = None
     try:

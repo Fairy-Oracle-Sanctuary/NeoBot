@@ -1,0 +1,12 @@
+{
+  "name": "hello_world",
+  "version": "1.0.0",
+  "api_version": "1",
+  "entry": "plugin.py",
+  "description": "一个示例外部插件",
+  "usage": "/hello - 打招呼",
+  "author": "your-name",
+  "license": "MIT",
+  "dependencies": [],
+  "python_dependencies": []
+}

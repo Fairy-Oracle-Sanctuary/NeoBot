@@ -78,13 +78,11 @@ def _scan_package(path: str) -> List[str]:
 
 
 def scan_module_file(path: str) -> List[str]:
-    """
-    从文件路径读取源码并扫描(去重、保序)。
+    """从文件路径读取源码并扫描。
 
-    若 path 是包的 ``__init__.py``,会递归扫描整个包目录,
-    覆盖包式插件子模块的违规 import。
-
-    文件不存在或不可读时返回空列表(不阻塞加载)。
+    若 path 是包的 ``__init__.py``,会递归扫描整个包目录，覆盖包式插件
+    子模块的违规 import；独立插件包（入口文件不是 __init__.py）应使用
+    :func:`scan_plugin_directory` 对整个包目录递归扫描。
     """
     import os
 
@@ -94,6 +92,25 @@ def scan_module_file(path: str) -> List[str]:
     else:
         paths = [path]
 
+    return _scan_paths(paths)
+
+
+def scan_plugin_directory(package_dir: str) -> List[str]:
+    """递归扫描整个插件包目录内所有 ``.py`` 文件的内部 import 违规。"""
+    import os
+
+    if not os.path.isdir(package_dir):
+        return []
+    files: List[str] = []
+    for root, dirs, names in os.walk(package_dir):
+        dirs[:] = sorted(d for d in dirs if d not in ("__pycache__", ".git"))
+        for name in sorted(names):
+            if name.endswith(".py"):
+                files.append(os.path.join(root, name))
+    return _scan_paths(files)
+
+
+def _scan_paths(paths: List[str]) -> List[str]:
     violations: List[str] = []
     seen: set = set()
     for p in paths:

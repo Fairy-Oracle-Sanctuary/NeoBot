@@ -249,6 +249,19 @@ class CodePyModel(BaseModel):
     """
     enabled: bool = False
 
+
+class PluginsModel(BaseModel):
+    """
+    对应 `config.toml` 中的 `[plugins]` 配置块。
+
+    dirs: 外部独立插件包目录列表（每个插件为独立目录，含 manifest.json），
+          相对路径按进程当前工作目录解析；不存在的目录会被跳过。
+    state_file: 外部插件启用/禁用状态文件路径，留空时使用
+                src/neobot/core/data/plugins_state.json。
+    """
+    dirs: List[str] = Field(default_factory=lambda: ["plugins"])
+    state_file: str = ""
+
 class ImageManagerModel(BaseModel):
     """
     对应 `config.toml` 中的 `[image_manager]` 配置块。
@@ -462,6 +475,7 @@ class ConfigModel(BaseModel):
     mysql: MySQLModel
     docker: DockerModel
     code_py: CodePyModel = Field(default_factory=CodePyModel)
+    plugins: PluginsModel = Field(default_factory=PluginsModel)
     link_cache: LinkCacheModel = Field(default_factory=LinkCacheModel)
     reminder: ReminderModel = Field(default_factory=ReminderModel)
     chatty: ChattyModel = Field(default_factory=ChattyModel)

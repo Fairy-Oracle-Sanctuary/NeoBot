@@ -3,8 +3,8 @@
 #   1. 复制 config.example.toml 为 config.toml 并填写真实凭据
 #   2. 本文件与 config.toml 放在同一目录
 #   3. 确保挂载的 config.toml / logs / neobot-data 对容器运行 UID 可读写：
-#      方式 A（与宿主机当前用户对齐）：mkdir -p logs neobot-data && NEOBOT_UID=$(id -u) NEOBOT_GID=$(id -g) docker compose -f docker-compose.prod.yml up -d
-#      方式 B（固定 10001）：sudo chown -R 10001:10001 config.toml logs neobot-data && chmod 600 config.toml
+#      方式 A（与宿主机当前用户对齐）：mkdir -p logs neobot-data plugins && NEOBOT_UID=$(id -u) NEOBOT_GID=$(id -g) docker compose -f docker-compose.prod.yml up -d
+#      方式 B（固定 10001）：sudo chown -R 10001:10001 config.toml logs neobot-data plugins && chmod 600 config.toml
 #   4. 启动：docker compose -f docker-compose.prod.yml up -d
 services:
   neobot:
@@ -41,6 +41,8 @@ services:
       # 日志与运行数据持久化（permissions.json 位于 src/neobot/core/data）
       - ./logs:/app/logs
       - ./neobot-data:/app/src/neobot/core/data
+      # 外部插件包（独立目录 + manifest.json）
+      - ./plugins:/app/plugins
     logging:
       driver: json-file
       options:

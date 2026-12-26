@@ -8,7 +8,7 @@ from pathlib import Path
 
 import tomllib
 from pydantic import ValidationError
-from .config_models import ConfigModel, NapCatWSModel, BotModel, RedisModel, DockerModel, CodePyModel, LinkCacheModel, ReminderModel, ChattyModel, BirthdayModel, ImageManagerModel, MySQLModel, ReverseWSModel, ThreadingModel, BilibiliModel, DouyinModel, JinmanModel, EhentaiModel, DivingFishModel, LocalFileServerModel, DiscordModel, CrossPlatformModel, LoggingModel, McCAdapterModel, DailyModel, DiceModel, PokeModel, PollModel, CaptionModel, SaucenaoModel, E926Model, MusicModel, DailyCpModel, DailyNewsModel
+from .config_models import ConfigModel, NapCatWSModel, BotModel, RedisModel, DockerModel, CodePyModel, LinkCacheModel, ReminderModel, ChattyModel, BirthdayModel, ImageManagerModel, MySQLModel, ReverseWSModel, ThreadingModel, BilibiliModel, DouyinModel, JinmanModel, EhentaiModel, DivingFishModel, LocalFileServerModel, DiscordModel, CrossPlatformModel, LoggingModel, McCAdapterModel, DailyModel, DiceModel, PokeModel, PollModel, CaptionModel, SaucenaoModel, E926Model, MusicModel, DailyCpModel, DailyNewsModel, PluginsModel
 from .utils.logger import ModuleLogger, apply_retention_days, resolve_retention_days
 from .utils.exceptions import ConfigError, ConfigNotFoundError, ConfigValidationError
 from .utils.env_loader import env_loader
@@ -214,6 +214,16 @@ class Config:
             server_config['port'] = env_loader.get_int('LOCAL_FILE_SERVER_PORT', server_config.get('port', 3003))
             server_config['base_url'] = env_loader.get('LOCAL_FILE_SERVER_BASE_URL', server_config.get('base_url', ''))
         
+        # 外部插件包配置
+        if 'plugins' in raw_config or env_loader.get('NEOBOT_PLUGIN_DIRS'):
+            plugin_config = raw_config.setdefault('plugins', {})
+            dirs_env = env_loader.get_list('NEOBOT_PLUGIN_DIRS', None)
+            if dirs_env:
+                plugin_config['dirs'] = dirs_env
+            state_env = env_loader.get('NEOBOT_PLUGINS_STATE_FILE')
+            if state_env:
+                plugin_config['state_file'] = state_env
+
         # 日志配置
         if 'logging' in raw_config or env_loader.get('LOG_RETENTION_DAYS'):
             log_config = raw_config.setdefault('logging', {})
@@ -322,6 +332,11 @@ class Config:
     def code_py(self) -> CodePyModel:
         """获取 /py 沙箱开关。默认关闭。"""
         return self._model.code_py
+
+    @property
+    def plugins(self) -> PluginsModel:
+        """获取外部插件包配置。"""
+        return self._model.plugins
 
     @property
     def link_cache(self) -> LinkCacheModel:

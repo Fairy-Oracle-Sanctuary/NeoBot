@@ -79,7 +79,7 @@
 
 ### 核心特性
 
-*   **模块化插件架构**：所有功能都在 `src/neobot/plugins/` 目录，开发者可轻松扩展。需要后台任务的插件用 `on_startup` / `on_shutdown` 自注册，核心启动时统一调用，不在 `main.py` 里点名具体插件
+*   **模块化插件架构**：插件支持随框架发布的内置模式（`src/neobot/plugins/`）与**外部独立插件包**模式（`plugins/<name>/manifest.json` + 入口文件）。外部插件可独立版本化、热插拔（安装/更新/卸载/启停/回滚，`/plugin ...` 指令或 `scripts/plugin_manager.py`），规范见 [docs/plugin-packages.md](docs/plugin-packages.md)。需要后台任务的插件用 `on_startup` / `on_shutdown` 自注册，核心启动时统一调用，不在 `main.py` 里点名具体插件
 *   **性能优化**：
     *   **异步 IO**：`asyncio` + 连接池化管理（HTTP / Redis / 浏览器页面池）
     *   **Python 3.14 JIT（可选）**：Python 3.14 下可开启 `-X jit` 运行时编译热点代码
@@ -176,7 +176,7 @@
 - **core/**: 框架核心代码，包含事件处理、API封装、管理器、平台无关消息层等
 - **models/**: 数据模型定义，包含事件、消息、发送者等
 - **adapters/**: 平台适配器，用于连接不同平台（QQ / Discord / CLI / MCC）
-- **plugins/**: 插件目录，所有业务逻辑都在这里
+- **plugins/**: 外部独立插件包目录（运行时安装/热插拔，已加入 .gitignore）；框架内置插件仍在 `src/neobot/plugins/`，参考 [docs/plugin-packages.md](docs/plugin-packages.md)
 - **tests/**: 单元测试和集成测试
 - **templates/**: Jinja2 模板文件，用于图片生成
 - **web_static/**: 静态网页文件
