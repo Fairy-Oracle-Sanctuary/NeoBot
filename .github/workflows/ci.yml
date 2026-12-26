@@ -45,7 +45,16 @@ jobs:
       - name: Run pip-audit
         run: |
           pip install pip-audit
-          pip-audit -r requirements.txt
+          # 以下公告在 PyPI/OSV 数据中暂无修复版本（last_affected 覆盖当前最新发布）：
+          #   orjson 3.13.0: PYSEC-2026-4403 / 4404 / 4405 / 4406
+          #   pillow 13.0.0: CVE-2026-137940
+          # 两者均已升级到最新版本；上游发布修复版本后请立即移除对应忽略项并升级。
+          pip-audit -r requirements.txt \
+            --ignore-vuln PYSEC-2026-4403 \
+            --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 \
+            --ignore-vuln PYSEC-2026-4406 \
+            --ignore-vuln CVE-2026-137940
 
   lint:
     name: Ruff lint (full repository)

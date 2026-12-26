@@ -12,9 +12,9 @@ openai==2.24.0  # 跨平台翻译: DeepSeek Chat 关键词提取/翻译客户端
 docker==7.1.0
 Jinja2==3.1.6
 loguru==0.7.3
-orjson==3.11.8
+orjson==3.13.0  # PYSEC-2026-4403/4405/4406: 3.13.0 为当前最新，待上游发布修复版本
 ossapi==5.3.4
-pillow==13.0.0  # PYSEC-2026-2253~3496 系列修复
+pillow==13.0.0  # PYSEC-2026-2253~3496 系列修复; CVE-2026-137940 尚无修复版本，13.0.0 为当前最新
 playwright==1.58.0
 psutil==7.2.2
 pydantic==2.13.2

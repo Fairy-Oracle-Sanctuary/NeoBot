@@ -307,6 +307,33 @@ async def test_reload_external_plugin_picks_up_code_change(tmp_path, manager):
     assert "newcmd" in commands and "oldcmd" not in commands
 
 
+@pytest.mark.asyncio
+async def test_reload_external_plugin_ignores_stale_bytecode(tmp_path, manager):
+    """同一秒内改文件且长度不变（mtime/size 相同）时，重载仍须读到新代码。
+
+    CPython 的 .pyc 有效性只看源文件 mtime（秒级）与大小；旧实现会把旧的
+    字节码缓存当成有效缓存，导致热重载仍注册旧命令。
+    """
+    from neobot.core.managers.command_manager import matcher
+
+    marker = tmp_path / "hooks.txt"
+    source = _write_package(tmp_path / "src", "stale_ext", marker=marker, cmd="oldcmd")
+    package = await manager.install_plugin_package(source)
+    plugin_file = package.root_dir / "plugin.py"
+    stat = plugin_file.stat()
+    plugin_file.write_text(
+        plugin_file.read_text(encoding="utf-8").replace('"oldcmd"', '"newcmd"'),
+        encoding="utf-8",
+    )
+    assert plugin_file.stat().st_size == stat.st_size
+    os.utime(plugin_file, (stat.st_atime, stat.st_mtime))
+
+    ok = await manager.reload_plugin_async(package.module_name)
+    assert ok is True
+    commands = matcher.message_handler.platform_commands["qq"]
+    assert "newcmd" in commands and "oldcmd" not in commands
+
+
 # ---------------------------------------------------------------------------
 # 更新成功与失败回滚
 # ---------------------------------------------------------------------------

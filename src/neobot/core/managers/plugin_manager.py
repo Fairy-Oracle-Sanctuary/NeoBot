@@ -580,6 +580,9 @@ class PluginManager(Singleton):
             except Exception:
                 pass
         try:
+            # 热重载时清掉插件包内所有字节码缓存，避免同一秒内改文件且大小不变时
+            # 被 importlib 误判为有效缓存（mtime 精度问题），读到旧代码。
+            self._drop_package_bytecode(package.root_dir)
             with plugin_scope(policy):
                 spec.loader.exec_module(module)
             declared = resolve_manifest(module)
@@ -622,6 +625,19 @@ class PluginManager(Singleton):
                 f"外部插件 {package.name} 以低信任模式运行（进程内能力守卫，"
                 f"已授予权限: {', '.join(sorted(policy.capabilities)) or '无'}）"
             )
+
+    def _drop_package_bytecode(self, root_dir: Path) -> None:
+        """删除插件包内全部 ``__pycache__``，让重载读取源码而非旧 .pyc。
+
+        导入机制只按源文件 mtime（秒级）与大小判断缓存有效性：热重载时同一秒内
+        改文件且长度不变（如 ``oldcmd`` → ``newcmd``）会命中旧缓存。删掉整个包
+        的缓存对入口与包内子模块都生效。
+        """
+        try:
+            for cache_dir in Path(root_dir).rglob("__pycache__"):
+                shutil.rmtree(cache_dir, ignore_errors=True)
+        except OSError:
+            pass
 
     def _load_external_process(self, package: PluginPackage, policy: IsolationPolicy) -> None:
         """在独立子进程中加载外部插件（进程级隔离）。"""
