@@ -24,11 +24,10 @@ async def handle_echo(bot: Bot, event: MessageEvent, args: list[str]):
     :param args: 指令参数列表（未使用）。
     """
     parts = args
-    print(parts)
     if not parts:
         try:
             await event.reply(
-                str(MessageSegment.image("https://img.paulzzh.com/touhou/random"))
+                MessageSegment.image("https://img.paulzzh.com/touhou/random")
             )
         except Exception as e:
             await event.reply(f"报错了。。。{e}")

@@ -45,7 +45,9 @@ class BaseAPI:
             return ""
         
         if isinstance(message, str):
-            return message
+            # 字符串消息必须转成 text 消息段，否则 OneBot 实现会按 CQ 码解析用户输入，
+            # 造成 CQ 码注入（伪造 at/image 等消息段）。
+            return [{"type": "text", "data": {"text": message}}]
         
         # OneBot v11 要求消息段必须包装在数组中（字符串除外），
         # 单个消息段/字典统一转为单元素列表。

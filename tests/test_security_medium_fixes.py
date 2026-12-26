@@ -125,7 +125,9 @@ def test_m3_jinman_parser_has_pdf_size_limit():
 
 def test_m4_dockerfile_and_compose_hardening():
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert "USER 10001:10001" in dockerfile
+    assert "ARG NEOBOT_UID=10001" in dockerfile
+    assert "ARG NEOBOT_GID=10001" in dockerfile
+    assert "USER ${NEOBOT_UID}:${NEOBOT_GID}" in dockerfile
     assert "/app/src/neobot/core/data" in dockerfile
     assert "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright" in dockerfile
 

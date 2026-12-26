@@ -359,7 +359,12 @@ class DiscordAdapter(discord.Client if DISCORD_AVAILABLE else object):
             if content or files or embed:
                 try:
                     self.logger.debug(f"[DiscordAdapter:TRACE] handle_send_message 准备发送: channel_id={channel_id}, content='{content[:80] if content else ''}...', files={len(files)}")
-                    await channel.send(content=content, files=files if files else None, embed=embed)
+                    await channel.send(
+                        content=content,
+                        files=files if files else None,
+                        embed=embed,
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
                     self.logger.debug(f"[DiscordAdapter:TRACE] channel.send() 完成: channel_id={channel_id}")
                     self.logger.success(f"[DiscordAdapter] 消息已发送到频道 {channel_id}")
                 except Exception as send_error:

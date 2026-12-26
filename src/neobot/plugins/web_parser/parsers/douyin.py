@@ -8,7 +8,7 @@ import tempfile
 import aiohttp
 import asyncio
 from typing import Optional, Dict, Any, List
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from neobot.plugin_api import logger, input_validator, global_config as config, download_to_local, get_local_file_server
 from neobot.models import MessageEvent, MessageSegment
 from ..base import BaseParser
@@ -567,23 +567,50 @@ class DouyinParser(BaseParser):
         """
         try:
             session = self.get_session()
-            async with session.get(short_url, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=10)) as response:
-                redirected_url = str(response.url)
-                
-                # 精确校验重定向后的主机名（防止伪造 host 子串绕过，如 evil.com/douyin.com/video/…）
-                parsed = urlparse(redirected_url)
-                host = (parsed.hostname or "").lower()
-                if not input_validator.validate_http_url(redirected_url):
-                    logger.warning(f"[{self.name}] 短链接重定向到非 http(s) 或不安全地址，拒绝: {redirected_url}")
-                    return None
-                is_douyin_host = host == "douyin.com" or host.endswith(".douyin.com")
-                # 检查重定向后的URL是否是有效的视频或图文页
-                if is_douyin_host and ("/video/" in parsed.path or "/note/" in parsed.path):
-                    logger.info(f"[{self.name}] 成功获取真实URL: {redirected_url}")
-                    return redirected_url
-                else:
-                    logger.warning(f"[{self.name}] 短链接 {short_url} 重定向到了非预期的页面: {redirected_url}")
-                    return None
+            current_url = short_url
+            redirected_url = ""
+            max_redirects = 5
+            for _ in range(max_redirects + 1):
+                async with session.get(
+                    current_url,
+                    allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=10),
+                ) as response:
+                    if response.status in (301, 302, 303, 307, 308):
+                        location = response.headers.get("Location")
+                        if not location:
+                            logger.warning(f"[{self.name}] 短链接重定向缺少 Location")
+                            return None
+                        next_url = urljoin(current_url, location)
+                        if not input_validator.validate_http_url(
+                            next_url, fail_closed_on_dns_error=True
+                        ):
+                            logger.warning(
+                                f"[{self.name}] 短链接重定向到不安全地址，拒绝: {next_url[:120]}"
+                            )
+                            return None
+                        current_url = next_url
+                        continue
+                    redirected_url = str(response.url)
+                    break
+            if not redirected_url:
+                logger.warning(f"[{self.name}] 短链接重定向次数超过上限: {short_url[:120]}")
+                return None
+
+            # 精确校验重定向后的主机名（防止伪造 host 子串绕过，如 evil.com/douyin.com/video/…）
+            parsed = urlparse(redirected_url)
+            host = (parsed.hostname or "").lower()
+            if not input_validator.validate_http_url(redirected_url):
+                logger.warning(f"[{self.name}] 短链接重定向到非 http(s) 或不安全地址，拒绝: {redirected_url}")
+                return None
+            is_douyin_host = host == "douyin.com" or host.endswith(".douyin.com")
+            # 检查重定向后的URL是否是有效的视频或图文页
+            if is_douyin_host and ("/video/" in parsed.path or "/note/" in parsed.path):
+                logger.info(f"[{self.name}] 成功获取真实URL: {redirected_url}")
+                return redirected_url
+            else:
+                logger.warning(f"[{self.name}] 短链接 {short_url} 重定向到了非预期的页面: {redirected_url}")
+                return None
                         
         except Exception as e:
             logger.error(f"[{self.name}] 获取真实URL失败: {e}")

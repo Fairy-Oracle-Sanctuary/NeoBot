@@ -1,6 +1,15 @@
 # NeoBot Docker Compose 编排
 #
 # 使用说明：
+#   容器默认以 10001:10001 运行，挂载的 config.toml / logs / 数据目录必须对该 UID 可读写：
+#   方案 A（推荐，与宿主机当前用户对齐）：先创建目录再启动
+#     mkdir -p logs src/neobot/core/data
+#     NEOBOT_UID=$(id -u) NEOBOT_GID=$(id -g) docker compose up -d --build
+#   方案 B（保持固定 UID 10001）：把宿主机文件/目录交给 10001
+#     sudo chown -R 10001:10001 logs src/neobot/core/data config.toml
+#     chmod 600 config.toml
+#   若不做任何对齐，容器可能无法读取 config.toml 或写入 logs/permissions.json。
+#
 #   1. 构建并启动:  docker compose up -d --build
 #   2. 查看日志:    docker compose logs -f
 #   3. 停止:        docker compose down
@@ -17,10 +26,16 @@
 
 services:
   neobot:
-    build: .
+    build:
+      context: .
+      args:
+        NEOBOT_UID: "${NEOBOT_UID:-10001}"
+        NEOBOT_GID: "${NEOBOT_GID:-10001}"
     image: neobot:latest
     container_name: neobot
     restart: unless-stopped
+    # 与挂载文件/目录属主对齐；默认 10001，可用 NEOBOT_UID/NEOBOT_GID 覆盖
+    user: "${NEOBOT_UID:-10001}:${NEOBOT_GID:-10001}"
     cap_drop:
       - ALL
     security_opt:

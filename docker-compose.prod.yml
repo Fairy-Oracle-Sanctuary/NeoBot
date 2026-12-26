@@ -2,13 +2,18 @@
 # 用法：
 #   1. 复制 config.example.toml 为 config.toml 并填写真实凭据
 #   2. 本文件与 config.toml 放在同一目录
-#   3. docker compose -f docker-compose.prod.yml up -d
+#   3. 确保挂载的 config.toml / logs / neobot-data 对容器运行 UID 可读写：
+#      方式 A（与宿主机当前用户对齐）：mkdir -p logs neobot-data && NEOBOT_UID=$(id -u) NEOBOT_GID=$(id -g) docker compose -f docker-compose.prod.yml up -d
+#      方式 B（固定 10001）：sudo chown -R 10001:10001 config.toml logs neobot-data && chmod 600 config.toml
+#   4. 启动：docker compose -f docker-compose.prod.yml up -d
 services:
   neobot:
     # GHCR 公开镜像（由公开仓库的 GitHub Actions 自动构建）
     image: ghcr.io/fairy-oracle-sanctuary/neobot:latest
     container_name: neobot
     restart: unless-stopped
+    # 与挂载文件/目录属主对齐；默认 10001，可用 NEOBOT_UID/NEOBOT_GID 覆盖
+    user: "${NEOBOT_UID:-10001}:${NEOBOT_GID:-10001}"
     cap_drop:
       - ALL
     security_opt:

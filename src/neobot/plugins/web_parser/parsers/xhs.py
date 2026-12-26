@@ -2,7 +2,7 @@
 import json
 import re
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 import orjson
@@ -82,35 +82,58 @@ class XhsParser(BaseParser):
             session = self.get_session()
             headers = dict(self.HEADERS)
             headers["User-Agent"] = DESKTOP_UA
-            async with session.get(
-                short_url,
-                allow_redirects=True,
-                headers=headers,
-                timeout=aiohttp.ClientTimeout(total=15),
-            ) as response:
-                redirected_url = str(response.url)
+            current_url = short_url
+            redirected_url = ""
+            max_redirects = 5
+            for _ in range(max_redirects + 1):
+                async with session.get(
+                    current_url,
+                    allow_redirects=False,
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=15),
+                ) as response:
+                    if response.status in (301, 302, 303, 307, 308):
+                        location = response.headers.get("Location")
+                        if not location:
+                            logger.warning(f"[{self.name}] 短链接重定向缺少 Location")
+                            return None
+                        next_url = urljoin(current_url, location)
+                        if not input_validator.validate_http_url(
+                            next_url, fail_closed_on_dns_error=True
+                        ):
+                            logger.warning(
+                                f"[{self.name}] 短链接重定向到不安全地址，拒绝: {next_url[:120]}"
+                            )
+                            return None
+                        current_url = next_url
+                        continue
+                    redirected_url = str(response.url)
+                    break
+            if not redirected_url:
+                logger.warning(f"[{self.name}] 短链接重定向次数超过上限: {short_url[:120]}")
+                return None
 
-                # 精确校验重定向后的主机名（防止伪造 host 子串绕过）
-                parsed = urlparse(redirected_url)
-                host = (parsed.hostname or "").lower()
-                if not input_validator.validate_http_url(redirected_url):
-                    logger.warning(
-                        f"[{self.name}] 短链接重定向到非 http(s) 或不安全地址，拒绝: {redirected_url}"
-                    )
-                    return None
-                is_xhs_host = host == "xiaohongshu.com" or host.endswith(".xiaohongshu.com")
-                is_note_path = (
-                    parsed.path.startswith("/explore/")
-                    or parsed.path.startswith("/discovery/")
-                    or "/user/profile/" in parsed.path
-                )
-                if is_xhs_host and is_note_path:
-                    logger.info(f"[{self.name}] 成功获取真实URL: {redirected_url}")
-                    return redirected_url
+            # 精确校验重定向后的主机名（防止伪造 host 子串绕过）
+            parsed = urlparse(redirected_url)
+            host = (parsed.hostname or "").lower()
+            if not input_validator.validate_http_url(redirected_url):
                 logger.warning(
-                    f"[{self.name}] 短链接 {short_url} 重定向到了非预期页面: {redirected_url}"
+                    f"[{self.name}] 短链接重定向到非 http(s) 或不安全地址，拒绝: {redirected_url}"
                 )
                 return None
+            is_xhs_host = host == "xiaohongshu.com" or host.endswith(".xiaohongshu.com")
+            is_note_path = (
+                parsed.path.startswith("/explore/")
+                or parsed.path.startswith("/discovery/")
+                or "/user/profile/" in parsed.path
+            )
+            if is_xhs_host and is_note_path:
+                logger.info(f"[{self.name}] 成功获取真实URL: {redirected_url}")
+                return redirected_url
+            logger.warning(
+                f"[{self.name}] 短链接 {short_url} 重定向到了非预期页面: {redirected_url}"
+            )
+            return None
         except Exception as e:
             logger.error(f"[{self.name}] 获取真实URL失败: {e}")
         return None

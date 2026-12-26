@@ -20,9 +20,10 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
+from urllib.parse import urljoin
 
 import aiohttp
-from neobot.plugin_api import platform_command, platform_message, redis_manager, Permission, download_to_local, get_local_file_server, ModuleLogger, define_plugin
+from neobot.plugin_api import platform_command, platform_message, redis_manager, Permission, download_to_local, get_local_file_server, ModuleLogger, define_plugin, input_validator
 from neobot.models.events.message import MessageEvent
 from neobot.models.message import MessageSegment
 
@@ -422,12 +423,38 @@ async def fetch_tweet(tweet_id: str) -> Optional[dict]:
 
 
 async def resolve_short_url(url: str) -> Optional[str]:
-    """跟随 t.co 短链跳转，返回最终 URL。"""
+    """手动跟随 t.co 短链跳转（逐跳 SSRF 校验），返回最终 URL。"""
     try:
+        if not input_validator.validate_http_url(url, fail_closed_on_dns_error=True):
+            logger.warning(f"[TwitterParser] 拒绝不安全的短链: {url[:120]}")
+            return None
         session = await _get_session()
-        async with session.get(url, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=10)) as response:
-            final_url = str(response.url)
-            return final_url if final_url != url else None
+        current_url = url
+        max_redirects = 5
+        for _ in range(max_redirects + 1):
+            async with session.get(
+                current_url,
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as response:
+                if response.status in (301, 302, 303, 307, 308):
+                    location = response.headers.get("Location")
+                    if not location:
+                        return None
+                    next_url = urljoin(current_url, location)
+                    if not input_validator.validate_http_url(
+                        next_url, fail_closed_on_dns_error=True
+                    ):
+                        logger.warning(
+                            f"[TwitterParser] 拒绝短链重定向到不安全地址: {next_url[:120]}"
+                        )
+                        return None
+                    current_url = next_url
+                    continue
+                final_url = str(response.url)
+                return final_url if final_url != url else None
+        logger.warning(f"[TwitterParser] 短链重定向次数超过上限: {url[:120]}")
+        return None
     except (aiohttp.ClientError, asyncio.TimeoutError) as e:
         logger.error(f"[TwitterParser] 短链解析失败: {type(e).__name__}: {e}")
         return None

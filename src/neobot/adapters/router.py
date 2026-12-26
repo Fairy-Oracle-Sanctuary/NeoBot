@@ -34,6 +34,25 @@ logger = ModuleLogger("EventRouter")
 
 # CQ 码正则：[CQ:type,key=val,key=val]
 _CQ_PATTERN = re.compile(r'\[CQ:([^,]+)(?:,([^\]]+))?\]')
+# CQ 文本中 base64 文件段解码上限（解码后字节数），防止内存放大
+MAX_BASE64_BYTES = 8 * 1024 * 1024
+
+
+def _no_mentions():
+    """返回禁止解析 @everyone/@here/角色/user 的 AllowedMentions 对象。"""
+    if not DISCORD_AVAILABLE:
+        return None
+    return discord.AllowedMentions.none()
+
+
+def _format_at_text(qq_id: Any) -> str:
+    """把 OneBot at 转为不会触发 Discord mention 的纯文本。"""
+    qq = str(qq_id or "").strip()
+    if qq == "all":
+        return "@all "
+    if qq.isdigit():
+        return f"@{qq} "
+    return "@user "
 
 
 def _parse_cq_params(params_str: str) -> Dict[str, str]:
@@ -125,6 +144,9 @@ def _resolve_file_to_discord_file(
             b64_data = b64_data[9:]
         if b64_data.startswith("data:image") or b64_data.startswith("data:audio") or b64_data.startswith("data:video"):
             b64_data = b64_data.split(",", 1)[1]
+        if len(b64_data) > (MAX_BASE64_BYTES * 4 // 3) + 4:
+            logger.warning(f"Base64 文件段超过 {MAX_BASE64_BYTES} 字节上限，已拒绝")
+            return None
         try:
             file_bytes = base64.b64decode(b64_data)
             filename = "file.png" if seg_type == "image" else ("file.mp4" if seg_type == "video" else "file.ogg")
@@ -193,7 +215,7 @@ def _render_cq_text_to_content(text: str, files: list) -> str:
             content += f"[表情:{params.get('id')}]"
         elif cq_type == "at":
             qq_id = params.get("qq")
-            content += "@everyone " if qq_id == "all" else f"<@{qq_id}> "
+            content += _format_at_text(qq_id)
 
         last_end = match.end()
 
@@ -224,7 +246,7 @@ def _render_segment_to_content(
         return content + f"[表情:{seg_data.get('id')}]"
     if seg_type == "at":
         qq_id = seg_data.get("qq")
-        return content + ("@everyone " if qq_id == "all" else f"<@{qq_id}> ")
+        return content + _format_at_text(qq_id)
     if seg_type == "reply":
         return content
     return content
@@ -315,7 +337,7 @@ class DiscordBotWrapper:
                                 content += f"[表情:{seg_data.get('id')}]"
                             elif seg_type == "at":
                                 qq_id = seg_data.get("qq")
-                                content += "@everyone " if qq_id == "all" else f"<@{qq_id}> "
+                                content += _format_at_text(qq_id)
                     content += "\n"
 
             if content or files:
@@ -325,13 +347,21 @@ class DiscordBotWrapper:
                 if target_group_id is not None:
                     channel = self.adapter.get_channel(target_group_id)
                     if channel:
-                        await channel.send(content=content, files=files if files else None)
+                        await channel.send(
+                            content=content,
+                            files=files if files else None,
+                            allowed_mentions=_no_mentions(),
+                        )
                 elif target_user_id is not None:
                     user = self.adapter.get_user(target_user_id)
                     if user:
                         if not user.dm_channel:
                             await user.create_dm()
-                        await user.dm_channel.send(content=content, files=files if files else None)
+                        await user.dm_channel.send(
+                            content=content,
+                            files=files if files else None,
+                            allowed_mentions=_no_mentions(),
+                        )
         except Exception as e:
             logger.error(f"发送 Discord 合并转发消息失败: {e}\n{traceback.format_exc()}")
             raise
@@ -367,7 +397,11 @@ class DiscordToOneBotConverter:
                     content = _render_segment_to_content(segment, content, files)
 
             if content or files:
-                await channel.send(content=content, files=files if files else None)
+                await channel.send(
+                    content=content,
+                    files=files if files else None,
+                    allowed_mentions=_no_mentions(),
+                )
                 try:
                     from neobot.core.messaging.bus import message_bus
                     from neobot.core.messaging.message import PlatformMessage

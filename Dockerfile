@@ -39,8 +39,11 @@ COPY src ./src
 COPY scripts ./scripts
 
 # 运行期需要的数据目录（permissions.json 会被运行时写入）与非 root 运行用户
-RUN groupadd -g 10001 neobot \
-    && useradd -u 10001 -g 10001 -m -s /usr/sbin/nologin neobot \
+# 可通过 build-arg 把 UID/GID 对齐到宿主机用户，避免 bind mount 读写权限不匹配
+ARG NEOBOT_UID=10001
+ARG NEOBOT_GID=10001
+RUN groupadd -g ${NEOBOT_GID} neobot \
+    && useradd -u ${NEOBOT_UID} -g ${NEOBOT_GID} -m -s /usr/sbin/nologin neobot \
     && mkdir -p /app/logs /app/src/neobot/core/data \
     && chown -R neobot:neobot /app /ms-playwright
 ARG COMMIT_SHA=unknown
@@ -50,6 +53,6 @@ RUN echo "${COMMIT_SHA}" > /app/commit-sha \
 # 反向 WebSocket 3002 / 本地文件服务器 3003
 EXPOSE 3002 3003
 
-USER 10001:10001
+USER ${NEOBOT_UID}:${NEOBOT_GID}
 
 CMD ["python", "main.py"]

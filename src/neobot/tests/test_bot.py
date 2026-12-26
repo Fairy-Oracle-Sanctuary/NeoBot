@@ -22,7 +22,7 @@ class TestBot:
         assert node["type"] == "node"
         assert node["data"]["uin"] == 123456
         assert node["data"]["name"] == "TestUser"
-        assert node["data"]["content"] == "Hello World"
+        assert node["data"]["content"] == [{"type": "text", "data": {"text": "Hello World"}}]
 
     def test_build_forward_node_with_segment(self):
         """测试使用消息段构建合并转发消息节点。"""

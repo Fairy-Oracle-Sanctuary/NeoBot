@@ -170,7 +170,7 @@ async def test_send_group_msg_str(api_client):
     """测试 send_group_msg 发送字符串消息。"""
     api_client.call_api = AsyncMock()
     await api_client.send_group_msg(111, "hello")
-    api_client.call_api.assert_called_once_with("send_group_msg", {"group_id": 111, "message": "hello", "auto_escape": False})
+    api_client.call_api.assert_called_once_with("send_group_msg", {"group_id": 111, "message": [{"type": "text", "data": {"text": "hello"}}], "auto_escape": False})
 
 @pytest.mark.asyncio
 async def test_send_group_msg_segment(api_client):

@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from typing import Optional, Dict, Any, List, Union
+from urllib.parse import urljoin
 from neobot.plugin_api import logger, input_validator, global_config, download_to_local, get_local_file_server
 from neobot.models import MessageEvent, MessageSegment
 from ..base import BaseParser
@@ -341,8 +342,7 @@ class BiliParser(BaseParser):
         获取B站短链接的真实URL
 
         兼容 301/302/303/307/308 状态码，并同时尝试 HEAD / GET；
-        部分 CDN 不支持 HEAD 请求，需要回退到 GET。最后再兜底一次
-        允许跟随重定向的 GET，直接取最终 URL。
+        所有重定向目标均逐跳做 SSRF 校验，禁止自动跟随未知跳转。
         
         Args:
             short_url (str): B站短链接
@@ -350,13 +350,11 @@ class BiliParser(BaseParser):
         Returns:
             Optional[str]: 真实URL，如果失败则返回None
         """
-        from urllib.parse import urljoin
-
         session = self.get_session()
         last_error: Optional[Exception] = None
         redirect_statuses = (301, 302, 303, 307, 308)
 
-        # 1. 先 HEAD 后 GET，均不自动跟随重定向，手动读取 Location
+        # 1. 先 HEAD 后 GET，均不自动跟随重定向，手动读取并校验 Location
         for method in ("HEAD", "GET"):
             try:
                 async with session.request(
@@ -366,28 +364,49 @@ class BiliParser(BaseParser):
                     allow_redirects=False,
                     timeout=_bili_http_timeout(10),
                 ) as response:
-                    if response.status in redirect_statuses:
-                        location = response.headers.get("Location")
-                        if location:
-                            return urljoin(str(response.url), location)
-                    # 部分服务用 200 + Location 头表示跳转
-                    if response.status == 200 and response.headers.get("Location"):
-                        return urljoin(str(response.url), response.headers["Location"])
+                    location = response.headers.get("Location")
+                    if (response.status in redirect_statuses or response.status == 200) and location:
+                        candidate = urljoin(str(response.url), location)
+                        if input_validator.validate_http_url(
+                            candidate, fail_closed_on_dns_error=True
+                        ):
+                            return candidate
+                        logger.warning(
+                            f"[{self.name}] 拒绝短链接重定向到不安全地址: {candidate[:120]}"
+                        )
+                        return None
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
                 last_error = e
                 continue
 
-        # 2. 兜底：允许自动跟随重定向，直接取最终 URL
+        # 2. 兜底：手动逐跳跟随重定向并逐跳校验（不自动跟随）
+        current_url = short_url
         try:
-            async with session.get(
-                short_url,
-                headers=self.HEADERS,
-                allow_redirects=True,
-                timeout=_bili_http_timeout(10),
-            ) as response:
-                final_url = str(response.url)
-                if final_url and final_url != short_url:
-                    return final_url
+            for _ in range(6):
+                async with session.get(
+                    current_url,
+                    headers=self.HEADERS,
+                    allow_redirects=False,
+                    timeout=_bili_http_timeout(10),
+                ) as response:
+                    if response.status in redirect_statuses:
+                        location = response.headers.get("Location")
+                        if not location:
+                            break
+                        next_url = urljoin(current_url, location)
+                        if not input_validator.validate_http_url(
+                            next_url, fail_closed_on_dns_error=True
+                        ):
+                            logger.warning(
+                                f"[{self.name}] 拒绝短链接重定向到不安全地址: {next_url[:120]}"
+                            )
+                            return None
+                        current_url = next_url
+                        continue
+                    final_url = str(response.url)
+                    if final_url and final_url != short_url:
+                        return final_url
+                    break
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
             last_error = e
 
