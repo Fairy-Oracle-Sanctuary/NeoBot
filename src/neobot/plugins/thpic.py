@@ -14,7 +14,7 @@ plugin_manifest = define_plugin(
 )
 
 
-@platform_command(["qq", "discord"], "thpic")
+@platform_command("*", "thpic")
 async def handle_echo(bot: Bot, event: MessageEvent, args: list[str]):
     """
     处理 thpic 指令，发送一张随机的东方Project图片。

@@ -118,10 +118,13 @@
 
 ## 四、平台与生态
 
-### 4.1 平台适配器扩展 [规划中]
+### 4.1 平台适配器扩展 [进行中]
 
-- 现有 QQ (OneBot v11) / Discord / CLI / MCC 基础上，按需新增适配器（如 Telegram、微信）
-- 适配器接口标准化，新增平台只需实现适配层，插件无需改动即可跨平台
+- ✅ 适配器接口标准化：新增 `PlatformAdapter` / `AdapterCapabilities` / `OutboundTarget` / `AdapterBot` / `AdapterRegistry`（`core/messaging/adapter.py`、`registry.py`、`conversion.py`），统一生命周期、入站 `dispatch_incoming`、出站 `send_segments`、能力降级与 `adapter_registry.send`
+- ✅ 插件无改动跨平台：`@platform_command("*")` / `@platform_message("*")` 通配符适用于所有平台（含未来新增适配器）；31 个跨平台插件已由 `["qq","discord"]` 迁移为 `"*"`；旧式 `@command` 与新平台兼容兜底；旧 `platform_commands["qq"]` 视图自动合并通配符
+- ✅ 现有适配器接入：`OneBotAdapter`（QQ）、`DiscordAdapter`、`CLIAdapter` 均实现标准接口并注册；`DiscordAdapter`/`CLIAdapter` 入站改走标准 `dispatch_incoming`；新增平台只需实现适配层（见 `docs/adapter-architecture.md`）
+- ✅ 测试：`tests/test_adapter_standardization.py` 覆盖注册表、能力降级、通配符命令/消息处理器在新平台免改动运行、旧 @command 跨平台、OneBot/CLI/Discord 接入
+- ⏳ 按需新增具体平台适配器（Telegram、微信等）
 
 ### 4.2 插件生态共建 [构想中]
 
@@ -150,6 +153,7 @@
 | 插件隔离沙箱 | 已完成 | 中 | 热插拔稳定后 |
 | 测试 / CI 补强 | 已完成 | 中 | 无 |
 | 配置治理 | 已完成 | 中 | 无 |
+| 平台适配器接口标准化 | 已完成 | 中 | 无 |
 | 文档整合 | 已完成 | 中 | 无 |
 | 插件市场页 | 构想中 | 低 | Registry 上线后 |
 

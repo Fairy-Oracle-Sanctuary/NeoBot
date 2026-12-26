@@ -43,7 +43,7 @@ def _fresh_urls(count: int) -> list[str]:
     return unique_furry_urls(count, [uuid.uuid4().hex for _ in range(count)])
 
 
-@platform_command(["qq", "discord"], "furry", "moe")
+@platform_command("*", "furry", "moe")
 async def handle_furry(bot: Bot, event: MessageEvent, args: list[str]):
     if args and not (len(args) == 1 and args[0].isdigit()):
         from neobot.plugins.e926_gallery import reply_tagged_posts

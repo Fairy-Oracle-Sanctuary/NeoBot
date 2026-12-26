@@ -9,11 +9,36 @@ try:
 except ImportError:
     DiscordAdapter = None  # Discord 依赖可能未安装，容错处理
 
-from .cli_adapter import MockBot, CLIDebugger
+from neobot.core.messaging.adapter import (
+    AdapterBot,
+    AdapterCapabilities,
+    AdapterError,
+    OutboundTarget,
+    PlatformAdapter,
+)
+from neobot.core.messaging.registry import AdapterRegistry, adapter_registry, register_adapter
+
+from .cli_adapter import CLIAdapter, MockBot, CLIDebugger
+from .onebot_adapter import OneBotAdapter
 
 try:
     from .mcc_adapter import mcc as mcc_adapter
 except ImportError:
     mcc_adapter = None  # MCC 适配器依赖异常时容错
 
-__all__ = ["DiscordAdapter", "MockBot", "CLIDebugger", "mcc_adapter"]
+__all__ = [
+    "PlatformAdapter",
+    "AdapterCapabilities",
+    "AdapterBot",
+    "AdapterError",
+    "OutboundTarget",
+    "AdapterRegistry",
+    "adapter_registry",
+    "register_adapter",
+    "OneBotAdapter",
+    "CLIAdapter",
+    "DiscordAdapter",
+    "MockBot",
+    "CLIDebugger",
+    "mcc_adapter",
+]

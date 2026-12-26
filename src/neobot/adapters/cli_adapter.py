@@ -11,6 +11,15 @@ import json
 from typing import Optional, List, Dict, Any, Union
 
 from neobot.core.bot import Bot
+from neobot.core.messaging.adapter import (
+    AdapterCapabilities,
+    OutboundTarget,
+    PlatformAdapter,
+)
+from neobot.core.messaging.conversion import platform_segments_to_onebot
+from neobot.core.messaging.message import PlatformMessage
+from neobot.core.messaging.message import MessageSegment as PlatformSegment
+from neobot.core.messaging.registry import adapter_registry
 from neobot.models.events.message import GroupMessageEvent, PrivateMessageEvent
 from neobot.models.message import MessageSegment
 from neobot.models.sender import Sender
@@ -180,6 +189,56 @@ class MockBot(Bot):
         print()
 
 
+# ── CLI 平台适配器 ─────────────────────────────────────────
+
+class CLIAdapter(PlatformAdapter):
+    """标准平台适配器：把 CLI 输入输出接入统一消息层，平台名为 ``cli``。"""
+
+    platform = "cli"
+    display_name = "CLI Debugger"
+    capabilities = AdapterCapabilities(
+        supports_images=True,
+        supports_files=True,
+        supports_voice=True,
+        supports_forward=False,
+        supports_mentions=True,
+    )
+
+    def __init__(self, *, register: bool = True) -> None:
+        super().__init__()
+        self.bot = MockBot()
+        self._adapter_running = True
+        if register:
+            adapter_registry.register(self, replace=True)
+
+    @property
+    def self_id(self) -> Any:
+        return getattr(self.bot, "self_id", 0) or 0
+
+    @property
+    def is_running(self) -> bool:
+        return bool(self._adapter_running)
+
+    def make_bot(self) -> Any:
+        return self.bot
+
+    async def send_segments(
+        self,
+        target: OutboundTarget,
+        segments: List[PlatformSegment],
+    ) -> Any:
+        message = platform_segments_to_onebot(segments)
+        if target.channel_type == "private":
+            return await self.bot.call_api(
+                "send_private_msg",
+                {"user_id": target.channel_id, "message": message},
+            )
+        return await self.bot.call_api(
+            "send_group_msg",
+            {"group_id": target.channel_id, "message": message},
+        )
+
+
 # ── CLI 交互器 ─────────────────────────────────────────────
 
 CLI_HELP = f"""
@@ -204,7 +263,8 @@ class CLIDebugger:
     """CLI 交互调试器。"""
 
     def __init__(self) -> None:
-        self.bot = MockBot()
+        self.adapter = CLIAdapter()
+        self.bot = self.adapter.bot
         self.mode: str = "group"         # "group" | "private"
         self.group_id: int = 10000
         self.user_id: int = 10001
@@ -252,6 +312,21 @@ class CLIDebugger:
         event.bot = self.bot
         return event
 
+    def _make_platform_message(self, text: str) -> PlatformMessage:
+        """构造平台无关入站消息（CLI 标准适配器路径）。"""
+        channel_type = "group" if self.mode == "group" else "private"
+        channel_id = self.group_id if channel_type == "group" else self.user_id
+        return PlatformMessage(
+            platform="cli",
+            channel_id=channel_id,
+            channel_type=channel_type,
+            message_id=self._next_msg_id(),
+            author_id=self.user_id,
+            author_name="CLI-Tester",
+            content=text,
+            segments=[PlatformSegment.text(text)],
+        )
+
     async def _handle_input(self, text: str) -> bool:
         """处理一行用户输入，返回 False 表示应退出。"""
         text = text.strip()
@@ -293,16 +368,14 @@ class CLIDebugger:
                 print(_c("用法: /uid <QQ号>", C_RED))
             return True
 
-        # ── 构造事件并分发 ──
-        event = self._make_event(text)
-
-        from neobot.core.managers.command_manager import matcher
+        # ── 构造平台消息并通过标准适配器分发 ──
+        message = self._make_platform_message(text)
 
         tag = _c("群", C_YELLOW) if self.mode == "group" else _c("私", C_CYAN)
         print(_c(f"[输入] ({tag}) {text}", C_DIM))
 
         try:
-            await matcher.handle_event(self.bot, event)
+            await self.adapter.dispatch_incoming(message, sender_name="CLI-Tester")
         except Exception as e:
             logger.exception(f"[CLI] 事件处理异常: {e}")
             print(_c(f"[错误] {e}", C_RED))

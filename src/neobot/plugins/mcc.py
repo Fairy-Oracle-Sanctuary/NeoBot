@@ -101,7 +101,7 @@ async def _do_login(bot, event: MessageEvent, reason: str = "") -> None:
 
 # ── /ag（只读，固定 public）──────────────────────────────────
 
-@platform_command(["qq", "discord"], "ag")
+@platform_command("*", "ag")
 async def handle_ag_command(bot, event: MessageEvent, args: list):
     """/ag <查询>：只读查询，固定 public 实例。"""
     task = " ".join(args).strip()
@@ -144,7 +144,7 @@ async def handle_ag_command(bot, event: MessageEvent, args: list):
 
 
 
-@platform_command(["qq", "discord"], "mcc")
+@platform_command("*", "mcc")
 async def handle_mcc_command(bot, event: MessageEvent, args: list):
     """
     /mcc 精简指令入口（2026-08-15 改造：假人操控移到浏览器控制台）：

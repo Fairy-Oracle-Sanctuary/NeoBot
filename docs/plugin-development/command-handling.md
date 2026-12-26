@@ -93,17 +93,19 @@ async def echo_plus(bot: Bot, event: MessageEvent, args: list[str], permission_g
 
 ### 平台感知（推荐）
 
-新插件建议直接使用 `platform_command`，一次注册即可同时覆盖 QQ 与 Discord 平台：
+新插件建议直接用 `"*"` 注册，一次注册即可覆盖 QQ / Discord / CLI 以及未来新增的所有平台（新平台只需实现适配器）：
 
 ```python
 from neobot.plugin_api import Permission, platform_command
 
-@platform_command(["qq", "discord"], "echo_plus", permission=Permission.ADMIN)
+@platform_command("*", "echo_plus", permission=Permission.ADMIN)
 async def echo_plus(bot, event, args: list[str]):
-    # event 在 QQ 平台是 MessageEvent，在 Discord 平台是 CommandContext，
-    # 两者都支持 event.reply(...) / event.user_id 等属性
+    # event 在 QQ 平台是 MessageEvent/CommandContext，在其他平台是 CommandContext，
+    # 都支持 event.reply(...) / event.user_id / event.platform 等属性
     await event.reply(" ".join(args))
 ```
+
+仅限某个平台时（例如只用 QQ 群 API 的指令）写平台名即可：`@platform_command("qq", ...)`。
 
 ## 4. 通用消息处理
 
@@ -121,4 +123,4 @@ async def handle_all_messages(bot, event: MessageEvent):
 - `priority`: 处理器优先级，数值越小越先执行，默认 10。
 - `block`: 是否阻断后续处理器，默认 False。
 
-平台版本为 `@platform_message(["qq", "discord"], priority=1, block=False)`。
+平台版本为 `@platform_message("*", priority=1, block=False)`（所有平台生效）。

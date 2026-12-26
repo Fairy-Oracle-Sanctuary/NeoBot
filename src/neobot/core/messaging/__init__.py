@@ -7,6 +7,16 @@
 """
 from .message import PlatformMessage, MessageSegment as PlatformSegment
 from .context import CommandContext
+from .adapter import (
+    AdapterCapabilities,
+    AdapterCapabilityError,
+    AdapterError,
+    AdapterBot,
+    AdapterNotFoundError,
+    OutboundTarget,
+    PlatformAdapter,
+)
+from .registry import AdapterRegistry, adapter_registry, register_adapter
 from .bus import MessageBus, message_bus
 
 __all__ = [
@@ -15,4 +25,14 @@ __all__ = [
     "CommandContext",
     "MessageBus",
     "message_bus",
+    "PlatformAdapter",
+    "AdapterCapabilities",
+    "AdapterCapabilityError",
+    "AdapterError",
+    "AdapterBot",
+    "AdapterNotFoundError",
+    "OutboundTarget",
+    "AdapterRegistry",
+    "adapter_registry",
+    "register_adapter",
 ]

@@ -97,7 +97,7 @@ def _platform_segments_to_onebot(
     result: List[OneBotMessageSegment] = []
     for seg in segments:
         if seg.type == "text":
-            result.append(OneBotMessageSegment.text(seg.text))
+            result.append(OneBotMessageSegment.text(seg.text_content))
         elif seg.type == "image":
             result.append(OneBotMessageSegment.image(seg.url))
         elif seg.type == "video":

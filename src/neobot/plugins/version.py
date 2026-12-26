@@ -170,7 +170,7 @@ async def _get_ai_summary(sha: str, message: str, author: str = "") -> Optional[
         return None
 
 
-@platform_command(["qq", "discord"], "ver")
+@platform_command("*", "ver")
 async def handle_ver(bot: Bot, event: MessageEvent, args: list[str]):
     """处理 /ver 指令，返回本地版本哈希与 GitHub 最新提交。"""
     local = _read_version_file()
@@ -206,7 +206,7 @@ async def handle_ver(bot: Bot, event: MessageEvent, args: list[str]):
     await event.reply("\n".join(lines))
 
 
-@platform_command(["qq", "discord"], "versions")
+@platform_command("*", "versions")
 async def handle_versions(bot: Bot, event: MessageEvent, args: list[str]):
     """/versions 别名，行为与 /ver 相同。"""
     await handle_ver(bot, event, args)

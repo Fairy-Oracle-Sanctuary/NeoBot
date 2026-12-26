@@ -402,7 +402,7 @@ async def _react_ok(event: MessageEvent):
 
 # ── 事件处理 ─────────────────────────────────────────────────────
 
-@platform_message(["qq", "discord"], priority=5, block=False)
+@platform_message("*", priority=5, block=False)
 async def handle_jm_links(event: MessageEvent):
     """自动检测并解析禁漫相册链接（需管理员开启）。"""
     try:
@@ -421,7 +421,7 @@ async def handle_jm_links(event: MessageEvent):
         logger.error(f"[JinmanParser] 自动解析异常: {type(e).__name__}: {e}")
 
 
-@platform_command(["qq", "discord"], "jmc", "禁漫")
+@platform_command("*", "jmc", "禁漫")
 async def handle_jmc_command(bot, event: MessageEvent, args: list):
     """手动生成 PDF：/jmc <车牌号或链接>"""
     if not await is_enabled_for(_scope_key(event)):
@@ -441,7 +441,7 @@ async def handle_jmc_command(bot, event: MessageEvent, args: list):
     await process_jm(event, album_id)
 
 
-@platform_command(["qq", "discord"], "jmc解析", "禁漫解析", permission=Permission.ADMIN)
+@platform_command("*", "jmc解析", "禁漫解析", permission=Permission.ADMIN)
 async def handle_jmc_toggle(bot, event: MessageEvent, args: list):
     """管理员开关禁漫解析：/jmc解析 开启|关闭|状态"""
     sub = args[0].lower() if args else ""

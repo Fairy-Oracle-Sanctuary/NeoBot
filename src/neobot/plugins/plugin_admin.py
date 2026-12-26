@@ -59,7 +59,7 @@ def _format_plugin_line(item: dict) -> str:
     )
 
 
-@platform_command(["qq", "discord"], "plugin", permission=Permission.ADMIN)
+@platform_command("*", "plugin", permission=Permission.ADMIN)
 async def handle_plugin_command(bot: Bot, event: MessageEvent, args: list[str]):
     if not args:
         await event.reply("用法：/plugin list|info|install|update|uninstall|enable|disable|reload|sync ...")

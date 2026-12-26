@@ -35,14 +35,14 @@ async def handle_hello(event: MessageEvent):
     await event.reply(f"你好，{event.sender.nickname}！")
 ```
 
-> 新插件建议使用平台感知注册（`platform_command`），以便同时支持 QQ / Discord：
+> 新插件建议使用平台感知注册（`platform_command`），用 `"*"` 一次覆盖 QQ / Discord / CLI 及未来新增平台：
 >
 > ```python
 > from neobot.plugin_api import Bot, MessageEvent, define_plugin, platform_command
 >
 > plugin_manifest = define_plugin(name="hello", description="示例", usage="/hello - 发送你好")
 >
-> @platform_command(["qq", "discord"], "hello", "hi", "你好")
+> @platform_command("*", "hello", "hi", "你好")
 > async def handle_hello(bot: Bot, event: MessageEvent, args: list[str]):
 >     await event.reply(f"你好，{event.sender.nickname}！")
 > ```
@@ -113,7 +113,7 @@ Bot 应该会回复你：“你好，[你的昵称]！”
 ```python
 from neobot.plugin_api import plugin_config
 
-@platform_command(["qq", "discord"], "hello")
+@platform_command("*", "hello")
 async def handle_hello(event: MessageEvent, args: list[str]):
     cfg = plugin_config.get("hello", defaults={"greeting": "你好！"})
     await event.reply(cfg["greeting"])

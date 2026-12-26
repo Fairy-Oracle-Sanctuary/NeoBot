@@ -195,7 +195,7 @@ async def _wait_timeout(bot: Bot, event: MessageEvent, user_id):
             pass
 
 
-@platform_message(["qq", "discord"], block=False)
+@platform_message("*", block=False)
 async def _handle_image(bot: Bot, event: MessageEvent):
     """
     监听用户消息：若该用户正在等待且发送了图片，则处理图片。
@@ -239,7 +239,7 @@ async def _handle_image(bot: Bot, event: MessageEvent):
         await event.reply(f"处理图片失败：{e}")
 
 
-@platform_command(["qq", "discord"], "希腊字母")
+@platform_command("*", "希腊字母")
 async def _handle_command(bot: Bot, event: MessageEvent, args: list[str]):
     """
     处理 /希腊字母 指令：每次只取一个希腊字母，等待用户发送图片后覆盖。

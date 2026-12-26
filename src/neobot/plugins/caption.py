@@ -194,7 +194,7 @@ async def _wait_next(event: MessageEvent, text: str, timeout: int = 30) -> None:
         return
 
 
-@platform_message(["qq", "discord"], block=False)
+@platform_message("*", block=False)
 async def handle_followup_image(bot: Bot, event: MessageEvent):
     user_id = int(getattr(event, "user_id", 0) or 0)
     pending = _waiting.get(user_id)
@@ -209,7 +209,7 @@ async def handle_followup_image(bot: Bot, event: MessageEvent):
     await _caption_and_reply(event, urls[0], text)
 
 
-@platform_command(["qq", "discord"], "加字")
+@platform_command("*", "加字")
 async def handle_caption(bot: Bot, event: MessageEvent, args: list):
     if not _FONT.exists():
         await event.reply("加字用的字体不见了，请联系管理员。")

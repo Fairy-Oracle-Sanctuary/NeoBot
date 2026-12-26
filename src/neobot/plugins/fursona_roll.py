@@ -76,6 +76,6 @@ def roll_from_tables(
     )
 
 
-@platform_command(["qq", "discord"], "随机兽设", "抽种")
+@platform_command("*", "随机兽设", "抽种")
 async def handle_roll(bot, event: MessageEvent, args: list):
     await event.reply(roll_fursona())

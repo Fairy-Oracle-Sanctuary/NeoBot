@@ -96,7 +96,7 @@ def _reply_pair(who: str, partner_id: int) -> list:
     ]
 
 
-@platform_command(["qq", "discord"], "今日CP")
+@platform_command("*", "今日CP")
 async def handle_cp(bot, event: MessageEvent, args: list):
     group_id = getattr(event, "group_id", None)
     if not group_id:
@@ -129,7 +129,7 @@ async def handle_cp(bot, event: MessageEvent, args: list):
     await event.reply(_reply_pair(who, partner))
 
 
-@platform_command(["qq", "discord"], "CP退出")
+@platform_command("*", "CP退出")
 async def handle_leave(bot, event: MessageEvent, args: list):
     group_id = getattr(event, "group_id", None)
     if not group_id:
@@ -144,7 +144,7 @@ async def handle_leave(bot, event: MessageEvent, args: list):
     await event.reply("好，之后不会再抽到你。想回来用 /CP加入。")
 
 
-@platform_command(["qq", "discord"], "CP加入")
+@platform_command("*", "CP加入")
 async def handle_join(bot, event: MessageEvent, args: list):
     group_id = getattr(event, "group_id", None)
     if not group_id:

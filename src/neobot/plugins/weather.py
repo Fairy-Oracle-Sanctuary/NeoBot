@@ -169,7 +169,7 @@ async def get_weather_data(city_code: str) -> Dict[str, Any]:
         return None
 
 
-@platform_command(["qq", "discord"], "天气")
+@platform_command("*", "天气")
 async def handle_weather(bot, event: MessageEvent, args: List[str]):
     """
     处理天气查询指令

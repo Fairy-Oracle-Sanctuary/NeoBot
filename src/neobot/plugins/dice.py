@@ -191,7 +191,7 @@ def _cooldown_key(event: MessageEvent) -> str:
     return f"user:{getattr(event, 'user_id', 0)}"
 
 
-@platform_command(["qq", "discord"], "r", "骰")
+@platform_command("*", "r", "骰")
 async def handle_roll(bot, event: MessageEvent, args: list):
     max_dice, max_faces, cooldown = _limits()
     if not _cooldown.allow(_cooldown_key(event), cooldown):
@@ -211,7 +211,7 @@ async def handle_roll(bot, event: MessageEvent, args: list):
     logger.debug(f"[Dice] roll user={getattr(event, 'user_id', '')} expr={expr} total={total}")
 
 
-@platform_command(["qq", "discord"], "coc")
+@platform_command("*", "coc")
 async def handle_coc(bot, event: MessageEvent, args: list):
     max_dice, max_faces, cooldown = _limits()
     if not _cooldown.allow(_cooldown_key(event), cooldown):

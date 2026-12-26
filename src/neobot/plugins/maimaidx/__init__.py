@@ -175,7 +175,7 @@ async def _query_and_render(event: MessageEvent, raw: str, identifier: dict, app
     await _render_b50(event, data, groups, approx=approx)
 
 
-@platform_command(["qq", "discord"], "b50")
+@platform_command("*", "b50")
 async def b50_handler(bot: Bot, event: MessageEvent, args: List[str]):
     raw = " ".join(args).strip()
     at_qq = _extract_at_qq(event, raw)

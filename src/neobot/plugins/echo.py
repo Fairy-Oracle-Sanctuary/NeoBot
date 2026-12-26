@@ -26,7 +26,7 @@ plugin_manifest = define_plugin(
     author="镀铬酸钾",
 )
 
-@platform_command(["qq", "discord"], "echo")
+@platform_command("*", "echo")
 async def handle_echo(bot: Bot, event: MessageEvent, args: list[str]):
     """
     处理 echo 指令，原样回复用户输入的内容
@@ -43,7 +43,7 @@ async def handle_echo(bot: Bot, event: MessageEvent, args: list[str]):
     await event.reply(reply_msg)
 
 @platform_command(
-    ["qq", "discord"],
+    "*",
     "赞我",
     permission=Permission.OP,
     override_permission_check=True,

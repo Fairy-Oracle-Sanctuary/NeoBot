@@ -53,7 +53,7 @@ from neobot.plugin_api import command, platform_command, on_message, on_notice, 
 async def handle_hello(bot: Bot, event: MessageEvent, args: list[str]):
     await event.reply("你好！")
 
-@platform_command(["qq", "discord"], "广播")   # 仅指定平台生效
+@platform_command("*", "广播")   # "*" 表示所有平台（含未来新增平台）；也可写 ["qq"] 限定平台
 async def handle_broadcast(bot: Bot, event: MessageEvent, args: list[str]):
     ...
 ```

@@ -50,7 +50,7 @@ def draw_lot(rng: Optional[random.Random] = None) -> str:
     return f"抽到{name}\n{line}"
 
 
-@platform_command(["qq", "discord"], "决定")
+@platform_command("*", "决定")
 async def handle_decide(bot, event: MessageEvent, args: list):
     options = split_decision(" ".join(args))
     if len(options) < 2:
@@ -60,7 +60,7 @@ async def handle_decide(bot, event: MessageEvent, args: list):
     await event.reply(f"那就选「{picked}」吧。")
 
 
-@platform_command(["qq", "discord"], "选")
+@platform_command("*", "选")
 async def handle_choose(bot, event: MessageEvent, args: list):
     options = split_choices(args)
     if len(options) < 2:
@@ -70,6 +70,6 @@ async def handle_choose(bot, event: MessageEvent, args: list):
     await event.reply(f"抽到「{picked}」。")
 
 
-@platform_command(["qq", "discord"], "抽签")
+@platform_command("*", "抽签")
 async def handle_lot(bot, event: MessageEvent, args: list):
     await event.reply(draw_lot())

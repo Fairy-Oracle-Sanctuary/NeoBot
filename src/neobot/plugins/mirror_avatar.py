@@ -193,7 +193,7 @@ async def wait_for_image(bot: Bot, event: MessageEvent):
         # 兜底清理：确保任务退出后条目不残留
         waiting_for_image.pop(user_id, None)
 
-@platform_message(["qq", "discord"], block=False)
+@platform_message("*", block=False)
 async def handle_image_message(bot: Bot, event: MessageEvent):
     """
     处理用户发送的图片消息
@@ -262,7 +262,7 @@ async def handle_image_message(bot: Bot, event: MessageEvent):
     except Exception as e:
         await event.reply(f"处理图片失败: {str(e)}")
 
-@platform_command(["qq", "discord"], "镜像")
+@platform_command("*", "镜像")
 async def handle_mirror(bot: Bot, event: MessageEvent, args: list[str]):
     """
     处理镜像指令，将@的用户头像或用户发送的图片处理成轴对称图形

@@ -80,9 +80,9 @@ def platform_command(
     override_permission_check: bool = False,
 ) -> Callable:
     """
-    注册平台感知指令(仅对指定平台生效)。
+    注册平台感知指令：所有平台可用（含未来新增适配器）。
 
-    :param platforms: 平台名列表,如 ``["qq", "discord"]``。
+    :param platforms: ``"*"`` 表示所有平台；也可传 ``"qq"`` 或平台名列表限定生效平台。
     """
     return _scoped(
         _matcher.platform_command(
@@ -100,7 +100,7 @@ def on_message(**kwargs) -> Callable:
 
 
 def platform_message(platforms, **kwargs) -> Callable:
-    """注册平台感知的通用消息处理器。"""
+    """注册平台感知的通用消息处理器；``platforms`` 为 ``"*"`` 时对所有平台生效。"""
     return _scoped(_matcher.platform_message(platforms, **kwargs))
 
 

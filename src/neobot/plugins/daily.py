@@ -115,7 +115,7 @@ def fortune_subject(event: MessageEvent) -> tuple[int, bool]:
     return caller, False
 
 
-@platform_command(["qq", "discord"], "今日运势", "运势")
+@platform_command("*", "今日运势", "运势")
 async def handle_fortune(bot, event: MessageEvent, args: list):
     user_id, viewing_other = fortune_subject(event)
     text = fortune_text(user_id, _today(), _salt())
@@ -124,7 +124,7 @@ async def handle_fortune(bot, event: MessageEvent, args: list):
     await event.reply(text)
 
 
-@platform_command(["qq", "discord"], "今天吃什么", "吃什么", "今日吃什么")
+@platform_command("*", "今天吃什么", "吃什么", "今日吃什么")
 async def handle_eat(bot, event: MessageEvent, args: list):
     await event.reply(food_text(_foods()))
     logger.debug(f"[Daily] 已回复今天吃什么 user={getattr(event, 'user_id', '')}")

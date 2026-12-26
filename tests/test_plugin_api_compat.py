@@ -361,7 +361,7 @@ def test_new_plugin_scaffold_creates_valid_plugin_with_tests(tmp_path):
     assert manifest["author"] == "tester"
     plugin_source = (target / "plugin.py").read_text(encoding="utf-8")
     assert 'name="demo_plugin"' in plugin_source
-    assert '["qq", "discord"], "demo"' in plugin_source
+    assert '@platform_command("*", "demo")' in plugin_source
 
     report = check_external_plugins(
         [dest], available_plugins=set(), check_python_deps=True

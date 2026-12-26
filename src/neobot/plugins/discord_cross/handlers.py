@@ -207,7 +207,7 @@ async def handle_qq_group_message(event: GroupMessageEvent):
         import traceback
         logger.error(f"[CrossPlatform] 异常堆栈: {traceback.format_exc()}")
 
-@platform_command(["qq", "discord"], "cross_config", "跨平台配置", permission=Permission.ADMIN)
+@platform_command("*", "cross_config", "跨平台配置", permission=Permission.ADMIN)
 async def cross_config_command(event: MessageEvent):
     """查看跨平台配置"""
     if not config.ENABLE_CROSS_PLATFORM:
@@ -230,7 +230,7 @@ async def cross_config_command(event: MessageEvent):
                 
     await event.reply("\n".join(config_lines))
 
-@platform_command(["qq", "discord"], "cross_reload", "跨平台重载", permission=Permission.ADMIN)
+@platform_command("*", "cross_reload", "跨平台重载", permission=Permission.ADMIN)
 async def cross_reload_command(event: MessageEvent):
     """重新加载跨平台配置"""
     await config.reload()

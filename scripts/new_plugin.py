@@ -49,7 +49,7 @@ def _render_plugin_source(
         'usage="/hello - 打招呼"': f"usage={_py_literal(usage)}",
         'version="1.0.0"': f"version={_py_literal(version)}",
         'author="your-name"': f"author={_py_literal(author)}",
-        '["qq", "discord"], "hello"': f'["qq", "discord"], {_py_literal(command)}',
+        '@platform_command("*", "hello")': f'@platform_command("*", {_py_literal(command)})',
         'plugin_config.get("hello_world"': f"plugin_config.get({_py_literal(name)}",
         "plugins/hello_world/": f"plugins/{name}/",
     }

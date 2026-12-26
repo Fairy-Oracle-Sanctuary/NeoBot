@@ -189,7 +189,7 @@ async def _process_beatmap_query(event: MessageEvent, user_input: str, build_tex
 
 # ── Command Handlers ─────────────────────────────────────────────
 
-@platform_command(["qq", "discord"], "omm", "osu")
+@platform_command("*", "omm", "osu")
 async def omm_handler(bot: Bot, event: MessageEvent, args: List[str]):
     user_input = " ".join(args).strip()
     if not user_input:
@@ -328,7 +328,7 @@ async def omm_handler(bot: Bot, event: MessageEvent, args: List[str]):
         await event.reply(text)
 
 
-@platform_command(["qq", "discord"], "难度", "sr")
+@platform_command("*", "难度", "sr")
 async def difficulty_handler(bot: Bot, event: MessageEvent, args: List[str]):
     user_input = " ".join(args).strip()
     if not user_input:
@@ -339,6 +339,6 @@ async def difficulty_handler(bot: Bot, event: MessageEvent, args: List[str]):
     await _process_beatmap_query(event, user_input, _build_difficulty_text)
 
 
-@platform_command(["qq", "discord"], "难度帮助", "srhelp")
+@platform_command("*", "难度帮助", "srhelp")
 async def difficulty_help_handler(bot: Bot, event: MessageEvent, args: List[str]):
     await event.reply(DIFFICULTY_HELP)

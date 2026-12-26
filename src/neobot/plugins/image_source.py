@@ -369,7 +369,7 @@ async def _wait_next(event: MessageEvent, timeout: int = 30) -> None:
         return
 
 
-@platform_message(["qq", "discord"], block=False)
+@platform_message("*", block=False)
 async def handle_followup_image(bot: Bot, event: MessageEvent):
     user_id = int(getattr(event, "user_id", 0) or 0)
     if user_id not in _waiting:
@@ -383,7 +383,7 @@ async def handle_followup_image(bot: Bot, event: MessageEvent):
     await event.reply(await lookup_sources(urls[0]))
 
 
-@platform_command(["qq", "discord"], "搜源")
+@platform_command("*", "搜源")
 async def handle_source(bot: Bot, event: MessageEvent, args: list):
     url = await _resolve_url(bot, event)
     if not url:

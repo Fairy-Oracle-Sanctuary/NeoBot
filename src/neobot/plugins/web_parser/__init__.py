@@ -20,7 +20,7 @@ github_parser = GitHubParser()
 xhs_parser = XhsParser()
 
 
-@platform_message(["qq", "discord"], block=False)
+@platform_message("*", block=False)
 async def handle_web_links(event: MessageEvent):
     """
     处理消息，检测并解析各种Web链接
@@ -50,7 +50,7 @@ async def handle_web_links(event: MessageEvent):
 
 
 # 注册GitHub仓库查询命令
-@platform_command(["qq", "discord"], "查仓库", "github", "github_repo")
+@platform_command("*", "查仓库", "github", "github_repo")
 async def handle_github_command(bot, event: MessageEvent):
     """
     处理命令调用：/查仓库 作者/仓库名

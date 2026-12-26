@@ -83,7 +83,7 @@ async def _load(group_id: int, user_id: int) -> Optional[Dict[str, str]]:
     return {key: str(data.get(key, "")) for key in ("name", "species", "colors", "bio")}
 
 
-@platform_command(["qq", "discord"], "登记兽设")
+@platform_command("*", "登记兽设")
 async def handle_register(bot, event: MessageEvent, args: list):
     group_id = getattr(event, "group_id", None)
     if not group_id:
@@ -114,7 +114,7 @@ async def handle_register(bot, event: MessageEvent, args: list):
     await event.reply("记下啦。\n" + format_profile(profile))
 
 
-@platform_command(["qq", "discord"], "兽设")
+@platform_command("*", "兽设")
 async def handle_view(bot, event: MessageEvent, args: list):
     group_id = getattr(event, "group_id", None)
     if not group_id:
@@ -137,7 +137,7 @@ async def handle_view(bot, event: MessageEvent, args: list):
     await event.reply(format_profile(profile))
 
 
-@platform_command(["qq", "discord"], "删除兽设")
+@platform_command("*", "删除兽设")
 async def handle_delete(bot, event: MessageEvent, args: list):
     group_id = getattr(event, "group_id", None)
     if not group_id:

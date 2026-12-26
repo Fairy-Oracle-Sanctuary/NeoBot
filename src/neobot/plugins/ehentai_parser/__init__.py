@@ -209,7 +209,7 @@ async def _react_ok(event: MessageEvent):
         logger.debug(f"[EhentaiParser] 表情回应失败: {type(e).__name__}: {e}")
 
 
-@platform_message(["qq", "discord"], priority=5, block=False)
+@platform_message("*", priority=5, block=False)
 async def handle_eh_links(event: MessageEvent):
     """自动检测并解析 E-Hentai 画廊链接（需管理员开启）。"""
     try:
@@ -228,7 +228,7 @@ async def handle_eh_links(event: MessageEvent):
         logger.error(f"[EhentaiParser] 自动解析异常: {type(e).__name__}: {e}")
 
 
-@platform_command(["qq", "discord"], "eh", "E站", "ehentai")
+@platform_command("*", "eh", "E站", "ehentai")
 async def handle_eh_command(bot, event: MessageEvent, args: list):
     """手动解析：/eh <链接或 gid_token>"""
     if not await is_enabled_for(_scope_key(event)):
@@ -250,7 +250,7 @@ async def handle_eh_command(bot, event: MessageEvent, args: list):
     await process_eh(event, comic_id)
 
 
-@platform_command(["qq", "discord"], "ehpdf", "E站pdf")
+@platform_command("*", "ehpdf", "E站pdf")
 async def handle_eh_pdf_command(bot, event: MessageEvent, args: list):
     """生成完整 PDF：/ehpdf <链接或 gid_token>（参考 jmc 模式，上传到群文件）"""
     if not await is_enabled_for(_scope_key(event)):
@@ -272,7 +272,7 @@ async def handle_eh_pdf_command(bot, event: MessageEvent, args: list):
     await process_eh_pdf(event, comic_id)
 
 
-@platform_command(["qq", "discord"], "eh解析", "E站解析", permission=Permission.ADMIN)
+@platform_command("*", "eh解析", "E站解析", permission=Permission.ADMIN)
 async def handle_eh_toggle(bot, event: MessageEvent, args: list):
     """管理员开关 E站解析：/eh解析 开启|关闭|状态"""
     sub = args[0].lower() if args else ""

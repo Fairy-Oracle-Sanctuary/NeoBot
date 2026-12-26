@@ -290,12 +290,10 @@ class PluginManager(Singleton):
             wrap_entry(info)
         for info in mh.message_handlers:
             wrap_entry(info)
-        for bucket in mh.platform_commands.values():
-            for info in bucket.values():
-                wrap_entry(info)
-        for bucket in mh.platform_handlers.values():
-            for info in bucket:
-                wrap_entry(info)
+        for info in mh.iter_platform_command_entries():
+            wrap_entry(info)
+        for info in mh.iter_platform_handler_entries():
+            wrap_entry(info)
         for handler in (self.command_manager.notice_handler, self.command_manager.request_handler):
             for info in handler.handlers:
                 wrap_entry(info)
@@ -348,17 +346,16 @@ class PluginManager(Singleton):
                         "plugin_name": module_name,
                     }
             elif kind == "platform_command":
-                for platform in meta.get("platforms") or []:
-                    bucket = mh.platform_commands.setdefault(platform, {})
-                    for name in meta.get("names") or []:
-                        bucket[name] = {
-                            "func": proxy,
-                            "permission": self._parse_permission(meta.get("permission")),
-                            "override_permission_check": bool(
-                                meta.get("override_permission_check", False)
-                            ),
-                            "plugin_name": module_name,
-                        }
+                mh.register_platform_command(
+                    module_name,
+                    meta.get("platforms") or [],
+                    list(meta.get("names") or []),
+                    proxy,
+                    permission=self._parse_permission(meta.get("permission")),
+                    override_permission_check=bool(
+                        meta.get("override_permission_check", False)
+                    ),
+                )
             elif kind == "on_message":
                 mh.message_handlers.append(
                     {
@@ -369,15 +366,13 @@ class PluginManager(Singleton):
                     }
                 )
             elif kind == "platform_message":
-                for platform in meta.get("platforms") or []:
-                    mh.platform_handlers.setdefault(platform, []).append(
-                        {
-                            "func": proxy,
-                            "plugin_name": module_name,
-                            "priority": meta.get("priority", 10),
-                            "block": bool(meta.get("block", False)),
-                        }
-                    )
+                mh.register_platform_message(
+                    module_name,
+                    meta.get("platforms") or [],
+                    proxy,
+                    priority=meta.get("priority", 10),
+                    block=bool(meta.get("block", False)),
+                )
             elif kind == "on_notice":
                 self.command_manager.notice_handler.handlers.append(
                     {

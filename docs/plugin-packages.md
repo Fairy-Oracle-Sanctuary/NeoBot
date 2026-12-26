@@ -87,7 +87,7 @@ plugin_manifest = define_plugin(
     author="your-name",
 )
 
-@platform_command(["qq", "discord"], "hello")
+@platform_command("*", "hello")
 async def handle_hello(event: MessageEvent, args: list[str]):
     await event.reply("你好！")
 

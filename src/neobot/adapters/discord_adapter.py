@@ -22,12 +22,30 @@ except ImportError:
 from neobot.core.utils.logger import ModuleLogger
 from neobot.core.managers.redis_manager import redis_manager
 from neobot.core.config_loader import global_config
+from neobot.core.messaging.adapter import (
+    AdapterCapabilities,
+    OutboundTarget,
+    PlatformAdapter,
+)
+from neobot.core.messaging.conversion import platform_segments_to_onebot
+from neobot.core.messaging.registry import adapter_registry
 
-class DiscordAdapter(discord.Client if DISCORD_AVAILABLE else object):
+class DiscordAdapter(PlatformAdapter, discord.Client if DISCORD_AVAILABLE else object):
     """
     Discord 客户端适配器。
-    继承自 discord.Client，负责处理 Discord 的底层事件。
+    继承自 PlatformAdapter 与 discord.Client，既实现标准适配器接口，
+    又负责处理 Discord 的底层事件。
     """
+
+    platform = "discord"
+    display_name = "Discord"
+    capabilities = AdapterCapabilities(
+        supports_images=True,
+        supports_files=True,
+        supports_voice=True,
+        supports_forward=False,
+        supports_mentions=True,
+    )
     def __init__(self, token: str):
         if not DISCORD_AVAILABLE:
             raise ImportError("discord.py 未安装，请运行 `pip install discord.py`")
@@ -70,6 +88,46 @@ class DiscordAdapter(discord.Client if DISCORD_AVAILABLE else object):
         else:
             super().__init__(intents=intents)
 
+    @property
+    def self_id(self) -> int:
+        user = getattr(self, "user", None)
+        return int(user.id) if user is not None else 0
+
+    @property
+    def is_running(self) -> bool:
+        return bool(getattr(self, "_connected", False))
+
+    async def start(self, token: Optional[str] = None, **kwargs):
+        """标准适配器启动入口（无参数启动监督循环）；带 token 时兼容 discord.py 原生 start。"""
+        if token is None:
+            return await self.start_client()
+        return await discord.Client.start(self, token, **kwargs)
+
+    async def stop(self) -> None:
+        await self.close()
+
+    async def send_segments(self, target: OutboundTarget, segments):
+        from .router import DiscordToOneBotConverter
+
+        onebot_segments = platform_segments_to_onebot(segments)
+        channel = None
+        if target.channel_type == "private":
+            user = self.get_user(target.channel_id)
+            if user is None:
+                self.logger.error(f"Discord user {target.channel_id} not found")
+                return None
+            if not user.dm_channel:
+                await user.create_dm()
+            channel = user.dm_channel
+        else:
+            channel = self.get_channel(target.channel_id)
+        if channel is None:
+            self.logger.error(f"Discord channel {target.channel_id} not found")
+            return None
+        return await DiscordToOneBotConverter.send_discord_message(
+            channel, onebot_segments, self
+        )
+
     def _spawn_task(self, coro) -> asyncio.Task:
         """创建后台任务并登记引用，任务完成后自动移除（避免僵尸任务累积）。"""
         task = asyncio.create_task(coro)
@@ -80,6 +138,10 @@ class DiscordAdapter(discord.Client if DISCORD_AVAILABLE else object):
     async def on_ready(self):
         """当 Bot 成功连接到 Discord 时触发"""
         self._connected = True
+        try:
+            adapter_registry.register(self, replace=True)
+        except Exception as exc:
+            self.logger.warning(f"[DiscordAdapter] 注册平台适配器失败: {exc}")
         self.logger.success(f"Discord Bot 已登录: {self.user} (ID: {self.user.id})")
         
         self.start_heartbeat_task(interval=30)
@@ -119,12 +181,8 @@ class DiscordAdapter(discord.Client if DISCORD_AVAILABLE else object):
 
         try:
             # 阶段 2/3：不再伪装 OneBot 事件，走平台无关消息总线 + CommandContext 分发
-            from neobot.core.messaging.bus import message_bus
-            from neobot.core.messaging.context import CommandContext
             from neobot.core.messaging.message import MessageSegment as PlatformSegment
             from neobot.core.messaging.message import PlatformMessage
-            from neobot.core.managers.command_manager import matcher
-            from .router import DiscordBotWrapper
 
             segments = []
             content_parts = []
@@ -156,13 +214,8 @@ class DiscordAdapter(discord.Client if DISCORD_AVAILABLE else object):
                 reply_to=getattr(message.reference, "message_id", None) if message.reference else None,
                 raw=message,
             )
-            bot = DiscordBotWrapper(self)
-            ctx = CommandContext.from_platform_message(msg, bot, sender_name=message.author.display_name)
-
-            # 入站总线：跨平台转发器等订阅
-            await message_bus.publish_incoming(msg)
-            # 平台感知指令分发（Discord 只跑显式注册了 discord 平台的插件）
-            await matcher.handle_platform_event(ctx)
+            # 标准入站流程：发布消息总线 → 平台感知插件分发
+            await self.dispatch_incoming(msg, sender_name=message.author.display_name)
         except Exception as e:
             self.logger.error(f"处理 Discord 消息时发生异常: {e}")
             import traceback
@@ -443,6 +496,10 @@ class DiscordAdapter(discord.Client if DISCORD_AVAILABLE else object):
     async def close(self):
         """关闭监督器及其当前活跃的 Discord 客户端实例。"""
         self._supervisor_stop = True
+        try:
+            adapter_registry.unregister(self)
+        except Exception:
+            pass
         active = getattr(self, "_active_client", None)
         if active is not None and active is not self:
             await self._close_client_instance(active)

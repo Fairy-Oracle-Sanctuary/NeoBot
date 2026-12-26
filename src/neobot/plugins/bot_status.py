@@ -306,7 +306,7 @@ def _get_os_info():
             "python_version": "获取失败",
         }
 
-@platform_command(["qq", "discord"], "status", "状态")
+@platform_command("*", "status", "状态")
 async def handle_status(bot: Bot, event: MessageEvent, args: list[str]):
     """
     处理 status 指令，生成并回复机器人状态图片。

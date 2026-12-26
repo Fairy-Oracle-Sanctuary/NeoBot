@@ -399,7 +399,7 @@ def _message_text(event) -> str:
     return "".join(parts)
 
 
-@platform_message(["qq", "discord"], block=False)
+@platform_message("*", block=False)
 async def handle_song_link(bot, event):
     settings = _settings()
     if not settings["link_card"]:

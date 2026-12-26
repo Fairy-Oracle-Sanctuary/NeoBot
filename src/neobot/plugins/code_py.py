@@ -379,7 +379,7 @@ def validate_code_security(code: str) -> bool:
     return True
 
 
-@platform_command(["qq", "discord"], "py", "python", "code_py", permission=Permission.ADMIN)
+@platform_command("*", "py", "python", "code_py", permission=Permission.ADMIN)
 async def code_py_main(event: MessageEvent, args: list[str]):
     """
     /py 命令的主入口。
@@ -418,7 +418,7 @@ async def code_py_main(event: MessageEvent, args: list[str]):
         )
         multi_line_sessions[session_key] = timeout_handler
 
-@platform_message(["qq", "discord"], block=False)
+@platform_message("*", block=False)
 async def handle_multi_line_code(event: MessageEvent):
     """
     通用消息处理器，用于捕获多行模式下的代码输入。

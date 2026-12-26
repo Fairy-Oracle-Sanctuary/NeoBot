@@ -448,7 +448,7 @@ async def _react_ok(event: MessageEvent):
 
 # ── 事件处理 ─────────────────────────────────────────────────────
 
-@platform_message(["qq", "discord"], priority=5, block=False)
+@platform_message("*", priority=5, block=False)
 async def handle_twitter_links(event: MessageEvent):
     """自动检测并解析 twitter.com / x.com / t.co 链接（需管理员开启）。"""
     try:
@@ -466,7 +466,7 @@ async def handle_twitter_links(event: MessageEvent):
         logger.error(f"[TwitterParser] 自动解析异常: {type(e).__name__}: {e}")
 
 
-@platform_command(["qq", "discord"], "推特", "twitter")
+@platform_command("*", "推特", "twitter")
 async def handle_twitter_command(bot, event: MessageEvent, args: list):
     """手动解析推特链接：/推特 <链接>"""
     if not await is_enabled_for(_scope_key(event)):
@@ -485,7 +485,7 @@ async def handle_twitter_command(bot, event: MessageEvent, args: list):
         await reply_with_error_cooldown(event, "未能从链接中识别推文，请发送 twitter.com 或 x.com 的推文链接。")
 
 
-@platform_command(["qq", "discord"], "推特解析", "twitter_parse", permission=Permission.ADMIN)
+@platform_command("*", "推特解析", "twitter_parse", permission=Permission.ADMIN)
 async def handle_twitter_toggle(bot, event: MessageEvent, args: list):
     """管理员开关推特解析：/推特解析 开启|关闭|状态"""
     sub = args[0].lower() if args else ""

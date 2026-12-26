@@ -28,6 +28,8 @@ from neobot.core.utils.executor import initialize_executor
 from neobot.core.config_loader import global_config as config
 from neobot.core.services.local_file_server import start_local_file_server, stop_local_file_server
 from neobot.adapters.discord_adapter import DiscordAdapter
+from neobot.adapters.onebot_adapter import OneBotAdapter
+from neobot.core.messaging.registry import adapter_registry
 
 
 # 获取插件目录的绝对路径
@@ -292,6 +294,7 @@ async def main():
         )
 
     websocket_client = None
+    onebot_adapter = None
     try:
         # 代码沙箱默认关闭。开启后也要等第一次 /py 才连接 Docker，
         # 避免没有套接字的生产环境在启动时刷错误。
@@ -299,6 +302,8 @@ async def main():
         
         # 初始化 WebSocket 客户端
         websocket_client = WS(code_executor=code_executor)
+        # 注册标准平台适配器（插件无需感知平台差异）
+        onebot_adapter = OneBotAdapter(websocket_client)
 
         if code_executor and code_executor.enabled:
             logger.info("[Main] 代码沙箱已启用，第一次 /py 时再连接 Docker。")
@@ -313,7 +318,10 @@ async def main():
         if observer.is_alive():
             observer.stop()
             observer.join()
-        
+
+        if onebot_adapter is not None:
+            adapter_registry.unregister(onebot_adapter)
+
         if websocket_client:
             await websocket_client.close()
             

@@ -63,15 +63,15 @@ async def handle_example_command(bot, event: MessageEvent, args: List[str]):
 
 ### 平台感知注册（推荐）
 
-新插件一律使用平台感知的注册方式，以支持 QQ / Discord / CLI 等平台：
+新插件一律使用平台感知的注册方式，使用通配符 `"*"` 注册后自动支持 QQ / Discord / CLI 以及未来新增的所有平台：
 
 ```python
 from neobot.core.managers.command_manager import matcher
 from neobot.core.bot import Bot
 from neobot.models import MessageEvent
 
-# 同时注册到 QQ 与 Discord 平台
-@matcher.platform_command(["qq", "discord"], "示例")
+# 注册到所有平台（新平台只需实现适配器，插件无需改动）
+@matcher.platform_command("*", "示例")
 async def handle_example(bot: Bot, event: MessageEvent, args: list[str]):
     await event.reply("跨平台指令示例")
 ```

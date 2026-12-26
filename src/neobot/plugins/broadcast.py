@@ -190,7 +190,7 @@ async def broadcast_subscription_loop():
         logger.error(f"[Broadcast] 广播订阅循环异常: {e}")
 
 
-@platform_command(["qq", "discord"], "broadcast", "广播", permission=Permission.ADMIN)
+@platform_command("*", "broadcast", "广播", permission=Permission.ADMIN)
 async def broadcast_start(event: MessageEvent):
     """
     广播指令的入口，启动一个等待用户消息的会话。
@@ -219,7 +219,7 @@ async def broadcast_start(event: MessageEvent):
     # 确保广播订阅已启动
     await start_broadcast_subscription()
 
-@platform_message(["qq", "discord"], block=False)
+@platform_message("*", block=False)
 async def handle_broadcast_content(event: MessageEvent):
     """
     通用消息处理器，用于捕获广播模式下的消息输入。

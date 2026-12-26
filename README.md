@@ -81,6 +81,7 @@
 ### 核心特性
 
 *   **模块化插件架构**：插件支持随框架发布的内置模式（`src/neobot/plugins/`）与**外部独立插件包**模式（`plugins/<name>/manifest.json` + 入口文件）。外部插件可独立版本化、热插拔（安装/更新/卸载/启停/回滚，`/plugin ...` 指令或 `scripts/plugin_manager.py`），并支持信任分级、能力声明与进程级隔离（低信任插件默认降权运行，`isolation = "process"` 在独立子进程执行），规范见 [docs/plugin-packages.md](docs/plugin-packages.md)。新插件可用 `scripts/new_plugin.py` 从 `examples/plugin_template/` 生成（自带最小测试），清单/契约校验见 `scripts/validate_plugins.py`。需要后台任务的插件用 `on_startup` / `on_shutdown` 自注册，核心启动时统一调用，不在 `main.py` 里点名具体插件
+*   **平台适配器标准化**：OneBot(QQ) / Discord / CLI 统一接入 `PlatformAdapter` 接口与 `adapter_registry`；跨平台插件使用 `@platform_command("*")` / `@platform_message("*")` 注册，新增平台只需实现适配层（`send_segments` + `dispatch_incoming`），插件无需改动即可跨平台，详见 [docs/adapter-architecture.md](docs/adapter-architecture.md)
 *   **性能优化**：
     *   **异步 IO**：`asyncio` + 连接池化管理（HTTP / Redis / 浏览器页面池）
     *   **Python 3.14 JIT（可选）**：Python 3.14 下可开启 `-X jit` 运行时编译热点代码

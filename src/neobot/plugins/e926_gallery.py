@@ -191,6 +191,6 @@ async def reply_tagged_posts(event: MessageEvent, args: Sequence[str]) -> None:
     await event.reply(segments)
 
 
-@platform_command(["qq", "discord"], "兽图")
+@platform_command("*", "兽图")
 async def handle_e926(bot, event: MessageEvent, args: list):
     await reply_tagged_posts(event, args)

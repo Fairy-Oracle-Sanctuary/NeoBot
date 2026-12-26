@@ -6,7 +6,7 @@
 """
 import inspect
 from abc import ABC, abstractmethod
-from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ..bot import Bot
@@ -29,6 +29,98 @@ def raw_message_text(event: Any) -> str:
 
 def raw_message_preview(event: Any, limit: int = 80) -> str:
     return raw_message_text(event)[:limit]
+
+
+#: 平台通配符：注册到 ``"*"`` 的指令/消息处理器自动适用于所有平台（含未来新增适配器）
+WILDCARD_PLATFORM = "*"
+
+
+def normalize_platforms(platforms: Any) -> List[str]:
+    """归一化平台声明；``None`` / ``""`` / ``"*"`` / ``"all"`` 均视为通配所有平台。"""
+    if platforms is None:
+        return [WILDCARD_PLATFORM]
+    if isinstance(platforms, str):
+        raw_items = [platforms]
+    else:
+        try:
+            raw_items = list(platforms)
+        except TypeError:
+            raw_items = [platforms]
+    if not raw_items:
+        return [WILDCARD_PLATFORM]
+    result: List[str] = []
+    for item in raw_items:
+        value = str(item).strip().lower()
+        if value in ("", "*", "all", "any"):
+            return [WILDCARD_PLATFORM]
+        if value not in result:
+            result.append(value)
+    return result
+
+
+class _PlatformCommandView(Mapping):
+    """只读视图：按平台读取指令时自动合并通配符注册的指令。"""
+
+    def __init__(self, raw: Dict[str, Dict[str, Dict]]):
+        self._raw = raw
+
+    def _merged(self, platform: str) -> Dict[str, Dict]:
+        merged: Dict[str, Dict] = {}
+        merged.update(self._raw.get("", {}))
+        merged.update(self._raw.get(WILDCARD_PLATFORM, {}))
+        merged.update(self._raw.get(platform, {}))
+        return merged
+
+    def __getitem__(self, platform: str) -> Dict[str, Dict]:
+        key = str(platform)
+        if key == WILDCARD_PLATFORM:
+            return self._raw.get(WILDCARD_PLATFORM, {})
+        if key not in self._raw and WILDCARD_PLATFORM not in self._raw and "" not in self._raw:
+            raise KeyError(platform)
+        return self._merged(key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._raw)
+
+    def __len__(self) -> int:
+        return len(self._raw)
+
+
+class _PlatformHandlerView(Mapping):
+    """只读视图：按平台读取消息处理器时合并通配符处理器。"""
+
+    def __init__(self, raw: Dict[str, List[Dict[str, Any]]]):
+        self._raw = raw
+
+    def __getitem__(self, platform: str) -> List[Dict[str, Any]]:
+        key = str(platform)
+        if key == WILDCARD_PLATFORM:
+            return list(self._raw.get(WILDCARD_PLATFORM, []))
+        if key not in self._raw and WILDCARD_PLATFORM not in self._raw and "" not in self._raw:
+            raise KeyError(platform)
+        return (
+            list(self._raw.get("", []))
+            + list(self._raw.get(WILDCARD_PLATFORM, []))
+            + list(self._raw.get(key, []))
+        )
+
+    def get(self, key: str, default: Any = None) -> Any:
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._raw)
+
+    def __len__(self) -> int:
+        return len(self._raw)
 
 
 class BaseHandler(ABC):
@@ -89,9 +181,18 @@ class MessageHandler(BaseHandler):
         self.commands: Dict[str, Dict] = {}
         self.message_handlers: List[Dict[str, Any]] = []
         # 平台感知分发（阶段 2/3）：platform -> handlers / commands
-        self.platform_handlers: Dict[str, List[Dict[str, Any]]] = {}
-        self.platform_commands: Dict[str, Dict[str, Dict]] = {}
+        # 内部存储原始桶（含通配符 "*"），对外通过只读视图按平台合并读取
+        self._platform_handlers: Dict[str, List[Dict[str, Any]]] = {}
+        self._platform_commands: Dict[str, Dict[str, Dict]] = {}
         self._hint_limiter = HintRateLimiter()
+
+    @property
+    def platform_handlers(self) -> Mapping:
+        return _PlatformHandlerView(self._platform_handlers)
+
+    @property
+    def platform_commands(self) -> Mapping:
+        return _PlatformCommandView(self._platform_commands)
 
     def clear(self):
         """
@@ -99,8 +200,8 @@ class MessageHandler(BaseHandler):
         """
         self.commands.clear()
         self.message_handlers.clear()
-        self.platform_handlers.clear()
-        self.platform_commands.clear()
+        self._platform_handlers.clear()
+        self._platform_commands.clear()
 
     def unregister_by_plugin_name(self, plugin_name: str):
         """
@@ -113,13 +214,13 @@ class MessageHandler(BaseHandler):
         
         # 卸载通用消息处理器
         self.message_handlers = [h for h in self.message_handlers if h["plugin_name"] != plugin_name]
-        for platform in list(self.platform_handlers):
-            self.platform_handlers[platform] = [
-                h for h in self.platform_handlers[platform] if h["plugin_name"] != plugin_name
+        for platform in list(self._platform_handlers):
+            self._platform_handlers[platform] = [
+                h for h in self._platform_handlers[platform] if h["plugin_name"] != plugin_name
             ]
-        for platform in list(self.platform_commands):
-            self.platform_commands[platform] = {
-                k: v for k, v in self.platform_commands[platform].items()
+        for platform in list(self._platform_commands):
+            self._platform_commands[platform] = {
+                k: v for k, v in self._platform_commands[platform].items()
                 if v.get("plugin_name") != plugin_name
             }
 
@@ -168,23 +269,66 @@ class MessageHandler(BaseHandler):
             return func
         return decorator
 
-    def platform_message(self, platforms, **kwargs) -> Callable:
-        """注册平台感知的通用消息处理器（CommandContext 分发）。"""
-        priority = kwargs.get('priority', 10)
-        block = kwargs.get('block', False)
-        if isinstance(platforms, str):
-            platforms = [platforms]
-
-        def decorator(func: Callable) -> Callable:
-            module = inspect.getmodule(func)
-            plugin_name = module.__name__ if module else "Unknown"
-            for platform in platforms:
-                self.platform_handlers.setdefault(platform, []).append({
+    def register_platform_message(
+        self,
+        plugin_name: str,
+        platforms: Any,
+        func: Callable,
+        *,
+        priority: int = 10,
+        block: bool = False,
+    ) -> None:
+        """注册平台感知通用消息处理器；支持通配符 ``"*"`` 表示所有平台。"""
+        for platform in normalize_platforms(platforms):
+            self._platform_handlers.setdefault(platform, []).append(
+                {
                     "func": func,
                     "plugin_name": plugin_name,
                     "priority": priority,
                     "block": block,
-                })
+                }
+            )
+
+    def register_platform_command(
+        self,
+        plugin_name: str,
+        platforms: Any,
+        names: List[str],
+        func: Callable,
+        *,
+        permission: Optional[Permission] = None,
+        override_permission_check: bool = False,
+    ) -> None:
+        """注册平台感知指令；支持通配符 ``"*"`` 表示所有平台（含未来新增适配器）。"""
+        for platform in normalize_platforms(platforms):
+            bucket = self._platform_commands.setdefault(platform, {})
+            for name in names:
+                bucket[name] = {
+                    "func": func,
+                    "permission": permission,
+                    "override_permission_check": override_permission_check,
+                    "plugin_name": plugin_name,
+                }
+
+    def iter_platform_command_entries(self) -> Iterator[Dict[str, Any]]:
+        for bucket in self._platform_commands.values():
+            yield from bucket.values()
+
+    def iter_platform_handler_entries(self) -> Iterator[Dict[str, Any]]:
+        for bucket in self._platform_handlers.values():
+            yield from bucket
+
+    def platform_message(self, platforms, **kwargs) -> Callable:
+        """注册平台感知的通用消息处理器（CommandContext 分发）。"""
+        priority = kwargs.get('priority', 10)
+        block = kwargs.get('block', False)
+
+        def decorator(func: Callable) -> Callable:
+            module = inspect.getmodule(func)
+            plugin_name = module.__name__ if module else "Unknown"
+            self.register_platform_message(
+                plugin_name, platforms, func, priority=priority, block=block
+            )
             return func
 
         return decorator
@@ -197,23 +341,47 @@ class MessageHandler(BaseHandler):
         override_permission_check: bool = False,
     ) -> Callable:
         """注册平台感知的指令（CommandContext 分发）。"""
-        if isinstance(platforms, str):
-            platforms = [platforms]
-
         def decorator(func: Callable) -> Callable:
             module = inspect.getmodule(func)
             plugin_name = module.__name__ if module else "Unknown"
-            for platform in platforms:
-                for name in names:
-                    self.platform_commands.setdefault(platform, {})[name] = {
-                        "func": func,
-                        "permission": permission,
-                        "override_permission_check": override_permission_check,
-                        "plugin_name": plugin_name,
-                    }
+            self.register_platform_command(
+                plugin_name,
+                platforms,
+                list(names),
+                func,
+                permission=permission,
+                override_permission_check=override_permission_check,
+            )
             return func
 
         return decorator
+
+    def _merged_platform_handlers(self, platform: str) -> List[Dict[str, Any]]:
+        """合并平台专属、通配符与旧全局处理器（去重并保持优先级）。"""
+        handlers: List[Dict[str, Any]] = []
+        seen = set()
+        for key in (platform, WILDCARD_PLATFORM, ""):
+            for handler in self._platform_handlers.get(key, []):
+                ident = (
+                    id(handler.get("func")),
+                    handler.get("plugin_name"),
+                    handler.get("priority", 10),
+                    bool(handler.get("block", False)),
+                )
+                if ident in seen:
+                    continue
+                seen.add(ident)
+                handlers.append(handler)
+        handlers.sort(key=lambda h: h.get("priority", 10))
+        return handlers
+
+    def _find_platform_command(self, platform: str, command_name: str) -> Optional[Dict[str, Any]]:
+        for key in (platform, WILDCARD_PLATFORM, ""):
+            info = self._platform_commands.get(key, {}).get(command_name)
+            if info:
+                return info
+        # 旧式 @command / matcher.command 注册的处理器也自动适用于所有平台
+        return self.commands.get(command_name)
 
     async def handle(self, bot: "Bot", event: Any):
         """
@@ -230,9 +398,9 @@ class MessageHandler(BaseHandler):
         except Exception as e:
             logger.error(f"接收消息计数失败: {e}")
 
-        # 按优先级排序消息处理器（旧注册 + QQ 平台注册合并，数值越小优先级越高）
+        # 按优先级排序消息处理器（旧注册 + QQ 平台注册 + 通配符注册合并，数值越小优先级越高）
         sorted_handlers = sorted(
-            list(self.message_handlers) + list(self.platform_handlers.get("qq", [])),
+            list(self.message_handlers) + self._merged_platform_handlers("qq"),
             key=lambda h: h.get("priority", 10),
         )
         dispatch_logger = ModuleLogger("EventDispatch")
@@ -306,8 +474,12 @@ class MessageHandler(BaseHandler):
             )
         else:
             dispatch_logger.debug(f"[EventDispatch:TRACE] 命令未注册: /{command_name}")
-            # 阶段 2/3：QQ 平台已迁移到 CommandContext 的指令（mcc 等）在这里桥接
-            if self.platform_commands.get("qq") or self.platform_commands.get(""):
+            # 阶段 2/3：QQ 平台指令桥（含通配符注册的跨平台插件）
+            if (
+                self._platform_commands.get("qq")
+                or self._platform_commands.get(WILDCARD_PLATFORM)
+                or self._platform_commands.get("")
+            ):
                 from neobot.core.messaging.context import CommandContext
                 ctx = CommandContext.from_onebot_event(event, bot)
                 await self._dispatch_platform_commands(ctx)
@@ -325,9 +497,7 @@ class MessageHandler(BaseHandler):
             f"raw='{raw_message_preview(ctx)}'"
         )
 
-        handlers = list(self.platform_handlers.get(getattr(ctx, "platform", ""), []))
-        handlers += list(self.platform_handlers.get("", []))
-        handlers.sort(key=lambda h: h.get("priority", 10))
+        handlers = self._merged_platform_handlers(getattr(ctx, "platform", ""))
         for handler_info in handlers:
             consumed = await self._run_handler(handler_info["func"], ctx.bot, ctx)
             if consumed or handler_info.get("block", False):
@@ -355,10 +525,7 @@ class MessageHandler(BaseHandler):
         command_name, args = parts[0], parts[1:]
 
         platform = getattr(ctx, "platform", "")
-        command_info = (
-            self.platform_commands.get(platform, {}).get(command_name)
-            or self.platform_commands.get("", {}).get(command_name)
-        )
+        command_info = self._find_platform_command(platform, command_name)
         if not command_info:
             dispatch_logger.debug(f"[PlatformDispatch] 平台 {platform} 未注册指令 /{command_name}")
             await self._maybe_unknown_hint(
@@ -387,8 +554,8 @@ class MessageHandler(BaseHandler):
 
     def _known_command_names(self, platform: str) -> List[str]:
         names = set(self.commands)
-        names.update(self.platform_commands.get(platform, {}))
-        names.update(self.platform_commands.get("", {}))
+        for key in (platform, WILDCARD_PLATFORM, ""):
+            names.update(self._platform_commands.get(key, {}))
         return list(names)
 
     async def _maybe_unknown_hint(self, bot: Any, event: Any, command_name: str, platform: str = "qq") -> None:

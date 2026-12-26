@@ -17,7 +17,7 @@ plugin_manifest = define_plugin(
 )
 
 
-@platform_command(["qq", "discord"], "hello")
+@platform_command("*", "hello")
 async def handle_command(event: MessageEvent, args: list[str]):
     # 插件独立配置：plugins_config/<插件名>.toml 中的键会覆盖这里的默认值
     cfg = plugin_config.get("hello_world", defaults={"greeting": "你好！"})

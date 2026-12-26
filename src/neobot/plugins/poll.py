@@ -151,7 +151,7 @@ async def _is_admin(bot, event) -> bool:
     return getattr(member, "role", "") in ("owner", "admin")
 
 
-@platform_command(["qq", "discord"], "投票")
+@platform_command("*", "投票")
 async def handle_poll(bot, event: MessageEvent, args: list):
     group_id = _require_group(event)
     if not group_id:
@@ -238,7 +238,7 @@ async def handle_poll(bot, event: MessageEvent, args: list):
     await event.reply("\n".join(lines))
 
 
-@platform_command(["qq", "discord"], "投")
+@platform_command("*", "投")
 async def handle_vote(bot, event: MessageEvent, args: list):
     group_id = _require_group(event)
     if not group_id:

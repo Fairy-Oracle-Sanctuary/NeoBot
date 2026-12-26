@@ -64,7 +64,7 @@ def get_jrcd(user_id: int) -> int:
     return jrcd
 
 
-@platform_command(["qq", "discord"], "jrcd")
+@platform_command("*", "jrcd")
 async def handle_jrcd(bot: Bot, event: MessageEvent, args: list[str]):
     if event.group_id == 831797331:
         return None
@@ -103,7 +103,7 @@ async def handle_jrcd(bot: Bot, event: MessageEvent, args: list[str]):
         logger.error(f"jrcd 插件增加调用次数失败: {e}")
 
 
-@platform_command(["qq", "discord"], "jrcd_stats")
+@platform_command("*", "jrcd_stats")
 async def handle_jrcd_stats(bot: Bot, event: MessageEvent, args: list[str]):
     """
     处理 jrcd_stats 指令，查询 /jrcd 的总调用次数。
@@ -120,7 +120,7 @@ async def handle_jrcd_stats(bot: Bot, event: MessageEvent, args: list[str]):
     await event.reply(reply_text)
 
 
-@platform_command(["qq", "discord"], "bbcd")
+@platform_command("*", "bbcd")
 async def handle_bbcd(bot: Bot, event: MessageEvent, args: list[str]):
     if event.group_id == 831797331:
         return None
