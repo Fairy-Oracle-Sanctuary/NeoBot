@@ -919,3 +919,55 @@ def test_cli_trust_command(tmp_path):
     result = _run("trust", "cli_iso_ext", "default")
     assert result.returncode == 0
     assert PluginStateStore(state_file).trust_override("cli_iso_ext") is None
+
+
+@pytest.mark.asyncio
+async def test_process_plugin_reads_own_independent_config(tmp_path, manager, monkeypatch):
+    from neobot.core.config_loader import global_config
+    from neobot.core.managers.command_manager import matcher
+    from neobot.core.plugin_config import PluginConfigStore
+
+    store = PluginConfigStore(tmp_path / "plugin_config")
+    store.config_dir.mkdir(parents=True, exist_ok=True)
+    (store.config_dir / "proc_cfg.toml").write_text(
+        'greeting = "from-proc-config"\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(global_config, "_plugin_config_store", store)
+
+    code = '''
+from neobot.plugin_api import define_plugin, platform_command, plugin_config
+
+plugin_manifest = define_plugin(name="proc_cfg", version="1.0.0", usage="/proccfg")
+
+@platform_command(["qq"], "proccfg")
+async def show(event, args):
+    if args and args[0] == "other":
+        try:
+            plugin_config.get("other_plugin", defaults={})
+            await event.reply("allowed")
+        except Exception as exc:
+            await event.reply(type(exc).__name__)
+        return
+    cfg = plugin_config.get("proc_cfg", defaults={"greeting": "default"})
+    await event.reply(str(cfg.get("greeting")))
+'''
+    source = _write_package(
+        tmp_path / "src",
+        "proc_cfg",
+        manifest_extra={"isolation": "process"},
+        code=code,
+    )
+    manager._hooks_started = True
+    await manager.install_plugin_package(source)
+    try:
+        info = matcher.message_handler.platform_commands["qq"]["proccfg"]
+        event = _FakeEvent()
+        await _call_handler(info, event)
+        assert event.replies[-1] == "from-proc-config"
+
+        event = _FakeEvent()
+        await _call_handler(info, event, ["other"])
+        assert event.replies[-1] == "PluginIsolationError"
+    finally:
+        if "neobot.plugins.proc_cfg" in manager.loaded_plugins:
+            await manager.uninstall_plugin_package("proc_cfg")

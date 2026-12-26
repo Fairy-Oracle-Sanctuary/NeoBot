@@ -115,6 +115,22 @@ class ConfigValidationError(ConfigError):
     pass
 
 
+class PluginConfigError(ConfigError):
+    """
+    插件独立配置文件读取/校验失败时抛出此异常。
+
+    Args:
+        plugin_name: 插件名称
+        message: 错误消息
+        key: 配置键名（可选）
+    """
+
+    def __init__(self, plugin_name=None, message=None, key=None):
+        self.plugin_name = plugin_name
+        self.key = key
+        super().__init__(section=plugin_name, message=message or "插件配置错误")
+
+
 class NeoPermissionError(Exception):
     """
     权限相关错误的基类。

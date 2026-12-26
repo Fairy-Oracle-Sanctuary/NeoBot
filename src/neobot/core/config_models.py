@@ -5,7 +5,9 @@ Pydantic 配置模型模块
 这使得配置的加载、校验和访问都变得类型安全和健壮。
 """
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+_LOG_LEVELS = ("TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL")
 
 
 class NapCatWSModel(BaseModel):
@@ -123,6 +125,13 @@ class MusicModel(BaseModel):
     link_card: bool = True
     timeout: int = 12
 
+    @field_validator("api_style")
+    @classmethod
+    def _validate_api_style(cls, value):
+        if not isinstance(value, str) or value not in ("ncm", "netease_url"):
+            raise ValueError("只能是 'ncm' 或 'netease_url'")
+        return value
+
 
 class DailyCpModel(BaseModel):
     """/今日CP 的盐。换掉会使同一天的配对改变。不是密钥。"""
@@ -134,6 +143,13 @@ class DailyNewsSourceModel(BaseModel):
     name: str = ""
     url: str = ""
     category: str = "domestic"
+
+    @field_validator("category")
+    @classmethod
+    def _validate_category(cls, value):
+        if not isinstance(value, str) or value not in ("international", "domestic"):
+            raise ValueError("只能是 'international' 或 'domestic'")
+        return value
 
 
 class DailyNewsModel(BaseModel):
@@ -159,8 +175,8 @@ class ReverseWSModel(BaseModel):
     对应 `config.toml` 中的 `[reverse_ws]` 配置块。
     """
     enabled: bool = False
-    host: str = "0.0.0.0"
-    port: int = 3002
+    host: str = "127.0.0.1"
+    port: int = Field(default=3002, ge=1, le=65535)
     token: Optional[str] = None
 
 
@@ -169,7 +185,7 @@ class RedisModel(BaseModel):
     对应 `config.toml` 中的 `[redis]` 配置块。
     """
     host: str
-    port: int
+    port: int = Field(..., ge=1, le=65535)
     db: int
     password: str
     signing_secret: str = ""  # pubsub 消息 HMAC 签名密钥；留空则回退到 password
@@ -183,7 +199,7 @@ class MySQLModel(BaseModel):
     对应 `config.toml` 中的 `[mysql]` 配置块。
     """
     host: str
-    port: int
+    port: int = Field(..., ge=1, le=65535)
     user: str
     password: str
     db: str
@@ -267,6 +283,8 @@ class PluginsModel(BaseModel):
     """
     dirs: List[str] = Field(default_factory=lambda: ["plugins"])
     state_file: str = ""
+    #: 插件独立配置文件目录（<name>.toml），相对 config.toml 所在目录解析
+    config_dir: str = "plugins_config"
     default_isolation: str = "inprocess"
     require_trust_approval: bool = False
     process_timeout_seconds: float = 10.0
@@ -274,6 +292,13 @@ class PluginsModel(BaseModel):
     process_memory_mb: int = 512
     process_cpu_seconds: int = 30
     process_open_files: int = 128
+
+    @field_validator("default_isolation")
+    @classmethod
+    def _validate_default_isolation(cls, value):
+        if not isinstance(value, str) or value not in ("inprocess", "process"):
+            raise ValueError("只能是 'inprocess' 或 'process'")
+        return value
 
 class ImageManagerModel(BaseModel):
     """
@@ -351,9 +376,9 @@ class LocalFileServerModel(BaseModel):
     """
     对应 `config.toml` 中的 `[local_file_server]` 配置块。
     """
-    enabled: bool = True
-    host: str = "0.0.0.0"
-    port: int = 3003
+    enabled: bool = False
+    host: str = "127.0.0.1"
+    port: int = Field(default=3003, ge=1, le=65535)
     # NapCat 等外部服务访问本文件服务器时使用的地址。
     # 留空时默认使用 http://127.0.0.1:{port}（适用于 NapCat 与 NeoBot 同机且 NapCat 为 host 网络）。
     # 若 NapCat 是独立容器，请配置为宿主机可达地址，如 http://<宿主机IP>:3003
@@ -406,6 +431,13 @@ class LoggingModel(BaseModel):
     console_level: str = "INFO"
     # 日志文件保留天数，超过后由 loguru 自动删除
     retention_days: int = 7
+
+    @field_validator("level", "file_level", "console_level")
+    @classmethod
+    def _validate_level(cls, value):
+        if not isinstance(value, str) or value.strip().upper() not in _LOG_LEVELS:
+            raise ValueError("日志级别只能是: " + " / ".join(_LOG_LEVELS))
+        return value.strip().upper()
 
 
 class McCInstanceModel(BaseModel):

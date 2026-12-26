@@ -7,6 +7,7 @@ import asyncio
 import os
 import sys
 import time
+from pathlib import Path
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
 
@@ -116,6 +117,70 @@ class PluginReloadHandler(FileSystemEventHandler):
             logger.exception(f"重载失败: {e}")
 
 
+async def reload_config_async(config) -> None:
+    """在事件循环中执行配置热重载；失败时保留旧配置。"""
+    try:
+        config.reload()
+    except Exception as e:
+        logger.error(f"配置热重载失败，继续使用旧配置: {e}")
+
+
+class ConfigReloadHandler(FileSystemEventHandler):
+    """监听 config.toml / config.d / 插件配置目录变化，触发配置热重载。"""
+
+    def __init__(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        config,
+        config_dir: Path,
+        config_d_dir: Path,
+        plugin_config_dir: Path,
+    ):
+        self.loop = loop
+        self.config = config
+        self.config_file = Path(config.path).expanduser().resolve()
+        self.config_dir = Path(config_dir).resolve()
+        self.config_d_dir = Path(config_d_dir).resolve()
+        self.plugin_config_dir = Path(plugin_config_dir).resolve()
+        self.cooldown = 0.5
+        self.last_reload_time = 0.0
+
+    def _is_plugin_config_path(self, path: Path) -> bool:
+        return path == self.plugin_config_dir or self.plugin_config_dir in path.parents
+
+    def _is_config_path(self, path: Path) -> bool:
+        if path == self.config_file:
+            return True
+        if self.config_d_dir in path.parents:
+            return path.suffix == ".toml"
+        return False
+
+    def on_any_event(self, file_system_event):
+        if file_system_event.is_directory:
+            return
+        try:
+            path = Path(file_system_event.src_path).expanduser().resolve()
+        except OSError:
+            return
+
+        if self._is_plugin_config_path(path):
+            self.config.plugin_config_store.clear_cache()
+            logger.info(f"检测到插件配置变更: {path}（下次读取时生效）")
+            return
+        if not self._is_config_path(path):
+            return
+
+        current_time = time.time()
+        if current_time - self.last_reload_time < self.cooldown:
+            return
+        self.last_reload_time = current_time
+        logger.info(f"检测到配置变更: {path}，正在热重载...")
+        try:
+            asyncio.run_coroutine_threadsafe(reload_config_async(self.config), self.loop)
+        except Exception as e:
+            logger.exception(f"提交配置热重载任务失败: {e}")
+
+
 @logger.catch
 async def main():
     """
@@ -195,9 +260,36 @@ async def main():
             watch_dirs.append(text_path)
     for watch_dir in watch_dirs:
         observer.schedule(event_handler, watch_dir, recursive=True)
-    if watch_dirs:
-        observer.start()
+    watched_any = bool(watch_dirs)
+    if watched_any:
         logger.info(f"已启动插件热重载监控: {', '.join(watch_dirs)}")
+
+    # 配置热重载：config.toml、可选的 config.d/*.toml 与插件独立配置目录
+    config_dir = Path(config.path).expanduser().resolve().parent
+    config_d_dir = config_dir / "config.d"
+    plugin_config_dir = config.plugin_config_dir
+    try:
+        plugin_config_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning(f"无法创建插件配置目录 {plugin_config_dir}: {exc}")
+    config_handler = ConfigReloadHandler(
+        loop, config, config_dir, config_d_dir, plugin_config_dir
+    )
+    if config_dir.is_dir():
+        observer.schedule(config_handler, str(config_dir), recursive=False)
+        watched_any = True
+    if config_d_dir.is_dir():
+        observer.schedule(config_handler, str(config_d_dir), recursive=True)
+    if plugin_config_dir.is_dir():
+        observer.schedule(config_handler, str(plugin_config_dir), recursive=True)
+        watched_any = True
+    if watched_any:
+        observer.start()
+        logger.info(
+            f"已启动配置热重载监控: {config_dir}"
+            + (f", {config_d_dir}" if config_d_dir.is_dir() else "")
+            + f", {plugin_config_dir}"
+        )
 
     websocket_client = None
     try:

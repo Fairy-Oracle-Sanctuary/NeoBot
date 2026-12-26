@@ -104,11 +104,15 @@
 - ✅ 全库引用更新（README / ROADMAP / 文档内部链接），断链复检全部有效
 - ⏳ 插件开发教程继续深化；每个公开 API 的示例代码在 `api-usage-examples.md` 基础上持续扩展
 
-### 3.4 配置治理 [规划中]
+### 3.4 配置治理 [已完成]
 
-- `config.toml` 分节治理：核心 / 平台 / 插件配置分离，插件配置支持独立文件与默认值
-- 配置变更热加载（watchdog 已具备监听能力，扩展到配置热生效）
-- 配置校验错误信息人性化：指出具体字段、合法取值与示例
+- ✅ `config.toml` 分节治理：核心 / 平台 / 基础设施 / 功能插件四组配置节（`CONFIG_SECTION_GROUPS`），可选 `config.d/*.toml` 按文件名排序深度合并覆盖，优先级 `config.toml < config.d < 环境变量`
+- ✅ 插件独立配置：`plugins_config/<插件名>.toml`（`[plugins] config_dir` / `NEOBOT_PLUGIN_CONFIG_DIR`），`plugin_config.get(name, defaults=..., model=...)` 合并默认值并支持 Pydantic 校验；隔离作用域仅允许读取自身配置，进程隔离 worker 同样支持
+- ✅ 配置热重载：`Config.reload()` 原子校验切换，watchdog 监听 `config.toml`、`config.d` 与插件配置目录；日志级别即时生效，连接/端口类变更列出需重启字段，校验失败保留旧配置；插件配置按 mtime 自动刷新
+- ✅ 校验错误人性化：`config_validation.py` 输出字段路径、说明、原因、当前值（敏感字段脱敏）、合法取值与示例；未知配置节/字段给出拼写建议；日志 fallback 默认级别统一为 INFO
+- ✅ 安全默认值：`local_file_server` 默认关闭且仅监听 `127.0.0.1`，`reverse_ws` 默认监听 `127.0.0.1`
+- ✅ 文档：新增 `docs/configuration.md`，同步更新 README/docs 索引与插件开发文档
+- ⏳ 后续：配置项级 JSON Schema 导出与 Web 配置面板
 
 ---
 
@@ -145,6 +149,7 @@
 | 热插拔与回滚 | 已完成 | 中 | 独立打包 |
 | 插件隔离沙箱 | 已完成 | 中 | 热插拔稳定后 |
 | 测试 / CI 补强 | 已完成 | 中 | 无 |
+| 配置治理 | 已完成 | 中 | 无 |
 | 文档整合 | 已完成 | 中 | 无 |
 | 插件市场页 | 构想中 | 低 | Registry 上线后 |
 

@@ -70,6 +70,21 @@ def _send(payload: dict) -> None:
 
 _actions: contextvars.ContextVar = contextvars.ContextVar("neobot_worker_actions", default=None)
 
+# 父进程下发的插件独立配置（仅当前插件自己的配置）与插件名
+_PLUGIN_SETTINGS: dict = {}
+_WORKER_PLUGIN_NAME: str = ""
+
+
+def _merge_worker_config(base, override):
+    result = dict(base or {})
+    for key, value in (override or {}).items():
+        existing = result.get(key)
+        if isinstance(existing, dict) and isinstance(value, dict):
+            result[key] = _merge_worker_config(existing, value)
+        else:
+            result[key] = value
+    return result
+
 
 def _record_action(action: dict) -> None:
     bucket = _actions.get()
@@ -673,8 +688,24 @@ def _install_plugin_api_shim() -> None:
         "neobot.plugin_api.logger", {"logger": logger, "ModuleLogger": ModuleLogger}
     )
     bot_mod = _make_module("neobot.plugin_api.bot", {"Bot": BotProxy})
+
+    class _WorkerPluginConfig:
+        __slots__ = ()
+
+        def get(self, name, *, defaults=None, model=None):
+            if name != _WORKER_PLUGIN_NAME:
+                raise PluginIsolationError(
+                    f"插件 {_WORKER_PLUGIN_NAME!r} 只能读取自身配置，禁止访问插件 {name!r} 的配置"
+                )
+            merged = _merge_worker_config(defaults or {}, _PLUGIN_SETTINGS)
+            if model is None:
+                return merged
+            return model.model_validate(merged)
+
+    plugin_config_stub = _WorkerPluginConfig()
     config_mod = _make_module(
-        "neobot.plugin_api.config", {"global_config": services_stub["global_config"]}
+        "neobot.plugin_api.config",
+        {"global_config": services_stub["global_config"], "plugin_config": plugin_config_stub},
     )
     services_mod = _make_module("neobot.plugin_api.services", dict(services_stub))
     validator_mod = _make_module(
@@ -725,6 +756,7 @@ def _install_plugin_api_shim() -> None:
     api_attrs.update(services_stub)
     api_attrs["input_validator"] = validator_stub
     api_attrs["InputValidator"] = _InputValidator
+    api_attrs["plugin_config"] = plugin_config_stub
 
     api_mod = _make_module("neobot.plugin_api", api_attrs, fallback=_placeholder_getattr)
     for sub in (
@@ -883,6 +915,9 @@ def main() -> int:
         os.makedirs(policy.data_dir, mode=0o700, exist_ok=True)
         os.chdir(policy.plugin_root)
         _apply_resource_limits(policy.limits)
+        global _PLUGIN_SETTINGS, _WORKER_PLUGIN_NAME
+        _PLUGIN_SETTINGS = config.get("plugin_settings") or {}
+        _WORKER_PLUGIN_NAME = config["plugin_name"]
         _load_plugin(config, policy)
     except Exception as exc:
         _send(

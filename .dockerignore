@@ -22,6 +22,8 @@ plugins/
 config.toml
 .env
 ca/
+config.d/
+plugins_config/
 
 # 测试
 tests/

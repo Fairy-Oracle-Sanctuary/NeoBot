@@ -5,6 +5,7 @@ from neobot.plugin_api import (
     on_shutdown,
     on_startup,
     platform_command,
+    plugin_config,
 )
 
 plugin_manifest = define_plugin(
@@ -18,7 +19,9 @@ plugin_manifest = define_plugin(
 
 @platform_command(["qq", "discord"], "hello")
 async def handle_command(event: MessageEvent, args: list[str]):
-    await event.reply("你好！")
+    # 插件独立配置：plugins_config/<插件名>.toml 中的键会覆盖这里的默认值
+    cfg = plugin_config.get("hello_world", defaults={"greeting": "你好！"})
+    await event.reply(str(cfg.get("greeting", "你好！")))
 
 
 @on_startup

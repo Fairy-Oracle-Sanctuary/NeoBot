@@ -169,6 +169,10 @@ ca/
 # 外部插件包（运行时安装/独立发布，不随框架主仓提交）
 /plugins/
 
+# 配置拆分覆盖与插件独立配置（可能包含凭据）
+/config.d/
+/plugins_config/
+
 # IDE
 .vscode/
 .idea/

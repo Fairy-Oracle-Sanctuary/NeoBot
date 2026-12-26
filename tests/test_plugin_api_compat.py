@@ -69,6 +69,7 @@ REQUIRED_PUBLIC_NAMES = {
     "input_validator",
     "InputValidator",
     "global_config",
+    "plugin_config",
     "logger",
     "ModuleLogger",
     "MessageEvent",

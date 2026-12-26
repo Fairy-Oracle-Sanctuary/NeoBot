@@ -102,6 +102,16 @@ async def stop():
 
 完整模板见 `examples/plugin_template/`。
 
+外部插件的独立配置写入 `plugins_config/<插件名>.toml`（目录可由 `[plugins] config_dir` / `NEOBOT_PLUGIN_CONFIG_DIR` 覆盖），插件代码通过 `neobot.plugin_api.plugin_config` 读取默认值与覆盖项：
+
+```python
+from neobot.plugin_api import plugin_config
+
+cfg = plugin_config.get("hello_world", defaults={"greeting": "你好！"})
+```
+
+完整说明见 [配置指南](configuration.md) 第 3 节。
+
 ## 3. 运行期管理（热插拔）
 
 ### 3.1 管理员指令

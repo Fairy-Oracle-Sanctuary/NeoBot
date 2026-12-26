@@ -106,6 +106,21 @@ Bot 应该会回复你：“你好，[你的昵称]！”
 *   `usage`: 怎么用，写上具体的指令和说明。
 *   `version` / `author` / `api_version`: 新式清单附加字段（`define_plugin` 自动填充默认值）。
 
+### 插件独立配置
+
+插件可以用 `plugin_config` 读取独立配置文件 `plugins_config/<插件名>.toml`，并声明默认值：
+
+```python
+from neobot.plugin_api import plugin_config
+
+@platform_command(["qq", "discord"], "hello")
+async def handle_hello(event: MessageEvent, args: list[str]):
+    cfg = plugin_config.get("hello", defaults={"greeting": "你好！"})
+    await event.reply(cfg["greeting"])
+```
+
+外部插件在隔离作用域内只能读取自身配置；详细说明见 [配置指南](../configuration.md)。
+
 ### `@command()`
 
 这是最核心的装饰器，用来注册一个命令处理器。

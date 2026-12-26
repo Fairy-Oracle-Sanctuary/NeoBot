@@ -43,7 +43,7 @@ neobot.plugin_api —— 插件 API 契约 (plugin-api-v1)
 from __future__ import annotations
 
 from neobot.plugin_api.bot import Bot
-from neobot.plugin_api.config import global_config
+from neobot.plugin_api.config import global_config, plugin_config
 from neobot.plugin_api.decorators import (
     command,
     on_message,
@@ -198,6 +198,7 @@ __all__ = [
     "InputValidator",
     # 配置 / 日志
     "global_config",
+    "plugin_config",
     "logger",
     "ModuleLogger",
     # 事件模型(与 neobot.plugin_api.events 保持一致)

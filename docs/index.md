@@ -9,6 +9,7 @@
 
 ### 🚀 快速开始
 *   [快速上手](./getting-started.md) - 5分钟搭建开发环境
+*   [配置指南](./configuration.md) - 分节、分文件覆盖、插件独立配置与热重载
 *   [项目结构](./project-structure.md) - 了解代码组织方式
 *   [生产部署](./deployment.md) - 将Bot部署到服务器
 

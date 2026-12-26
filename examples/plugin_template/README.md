@@ -21,6 +21,17 @@ python scripts/new_plugin.py my_plugin --dest plugins
 | `plugin.py` | 插件入口，仅从 `neobot.plugin_api` 导入 |
 | `tests/test_plugin.py` | 最小测试：清单一致性、契约边界检查、指令处理函数 |
 
+## 插件配置
+
+插件可通过 `neobot.plugin_api.plugin_config` 读取独立配置文件
+`plugins_config/<插件名>.toml`（目录可用 `[plugins] config_dir` 覆盖）：
+
+```python
+cfg = plugin_config.get("hello_world", defaults={"greeting": "你好！"})
+```
+
+用户配置文件只需写覆盖项，未写的键使用 `defaults` / Pydantic 模型的默认值。
+
 ## 运行测试
 
 ```bash

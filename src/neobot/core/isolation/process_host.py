@@ -101,6 +101,16 @@ class ProcessPluginHost:
         env["NEOBOT_PLUGIN_DATA_DIR"] = self.policy.data_dir
         return env
 
+    def _load_plugin_settings(self) -> Dict[str, Any]:
+        """读取当前插件的独立配置文件（原始内容，不含默认值）。"""
+        try:
+            from ..config_loader import global_config
+
+            data = global_config.get_plugin_config_raw(self.package_name)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
     def start(self) -> Dict[str, Any]:
         """启动 worker 并等待 ready 握手（同步阻塞，仅用于加载阶段）。"""
         if self.proc is not None:
@@ -149,6 +159,7 @@ class ProcessPluginHost:
             "limits": self.policy.limits.to_dict(),
             "read_roots": list(self.policy.read_roots),
             "writable_roots": list(self.policy.writable_roots),
+            "plugin_settings": self._load_plugin_settings(),
         }
         self._write_raw({"type": "init", "config": config})
         timeout = max(0.5, float(self.policy.limits.start_timeout_seconds))

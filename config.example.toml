@@ -1,10 +1,18 @@
 # NeoBot 示例配置文件 — 用于 CI / 本地开发
 # 所有凭据均为占位值，不会连接真实服务
+#
+# 配置分节治理（详见 docs/configuration.md）：
+#   一、核心配置（进程、日志、线程、缓存、插件框架）
+#   二、基础设施（Redis / MySQL / Docker / /py 沙箱）
+#   三、平台接入（QQ/NapCat、Discord、反向 WebSocket、本地文件服务、跨平台、MCC）
+#   四、功能插件（内置插件行为参数）
+#
+# 可选的分文件覆盖：把需要覆盖的配置节写到 config.toml 同级的 config.d/*.toml，
+# 按文件名排序覆盖 config.toml；插件独立配置写到 plugins_config/<插件名>.toml。
 
-[napcat_ws]
-uri = "ws://localhost:8080"
-token = ""
-reconnect_interval = 5
+# =============================================================================
+# 一、核心配置
+# =============================================================================
 
 [bot]
 command = ["/"]
@@ -14,6 +22,58 @@ permission_denied_message = "权限不足，需要 {permission_name} 权限"
 unknown_command_ignore = ["今日猪猪", "我的猪圈"]
 # 同一群两次未知指令提示的最小间隔（秒）
 unknown_command_hint_interval = 60
+
+[logging]
+# 默认使用 INFO，避免生产环境 DEBUG 日志落盘过多敏感上下文与占用磁盘
+level = "INFO"
+file_level = "INFO"
+console_level = "INFO"
+# 日志文件保留天数，超过后由 loguru 自动删除
+retention_days = 7
+
+[threading]
+max_workers = 10
+client_max_workers = 5
+
+[image_manager]
+image_height = 1920
+image_width = 1080
+
+[link_cache]
+# 解析结果缓存（秒）。Redis 可用时放 Redis，否则用内存 LRU。
+ttl_seconds = 600
+# 同一群同一链接在这段时间内不重复解析、不重复发送
+dedupe_seconds = 180
+# 内存缓存条数上限
+max_items = 256
+
+[plugins]
+# 外部插件包目录：每个插件是独立目录，自带 manifest.json + 入口文件。
+# 相对路径按进程当前工作目录解析；目录不存在时自动跳过。
+# 可用环境变量 NEOBOT_PLUGIN_DIRS 覆盖（逗号分隔多个目录）。
+dirs = ["plugins"]
+# 启用/禁用/信任覆盖所需状态文件；留空使用 src/neobot/core/data/plugins_state.json
+state_file = ""
+# 插件独立配置文件目录：<插件名>.toml，相对 config.toml 所在目录解析。
+# 可用环境变量 NEOBOT_PLUGIN_CONFIG_DIR 覆盖。
+config_dir = "plugins_config"
+# 外部插件默认隔离模式：
+#   "inprocess" — 同进程运行，但受能力守卫约束（低信任插件默认降权）
+#   "process"   — 在独立子进程中运行，崩溃/超时/资源与凭证均与主进程隔离
+# manifest.json 的 isolation 可显式声明 "process"；此处为 "process" 时强制所有外部插件进程隔离。
+default_isolation = "inprocess"
+# 为 true 时 manifest 的 trust="high" 仅视为申请，需管理员 /plugin trust 审批
+require_trust_approval = false
+# 进程隔离插件资源限制（可在 manifest.limits 中按插件覆盖）
+process_timeout_seconds = 10.0
+process_start_timeout_seconds = 15.0
+process_memory_mb = 512
+process_cpu_seconds = 30
+process_open_files = 128
+
+# =============================================================================
+# 二、基础设施
+# =============================================================================
 
 [redis]
 host = "localhost"
@@ -43,58 +103,14 @@ concurrency_limit = 5
 # 只有准备好镜像并且明确要开放时才改成 true。不要为了这个去挂载 docker.sock。
 enabled = false
 
-[plugins]
-# 外部插件包目录：每个插件是独立目录，自带 manifest.json + 入口文件。
-# 相对路径按进程当前工作目录解析；目录不存在时自动跳过。
-# 可用环境变量 NEOBOT_PLUGIN_DIRS 覆盖（逗号分隔多个目录）。
-dirs = ["plugins"]
-# 启用/禁用/信任覆盖所需状态文件；留空使用 src/neobot/core/data/plugins_state.json
-state_file = ""
-# 外部插件默认隔离模式：
-#   "inprocess" — 同进程运行，但受能力守卫约束（低信任插件默认降权）
-#   "process"   — 在独立子进程中运行，崩溃/超时/资源与凭证均与主进程隔离
-# manifest.json 的 isolation 可显式声明 "process"；此处为 "process" 时强制所有外部插件进程隔离。
-default_isolation = "inprocess"
-# 为 true 时 manifest 的 trust="high" 仅视为申请，需管理员 /plugin trust 审批
-require_trust_approval = false
-# 进程隔离插件资源限制（可在 manifest.limits 中按插件覆盖）
-process_timeout_seconds = 10.0
-process_start_timeout_seconds = 15.0
-process_memory_mb = 512
-process_cpu_seconds = 30
-process_open_files = 128
+# =============================================================================
+# 三、平台接入
+# =============================================================================
 
-[birthday]
-# 每天这个钟点（Asia/Shanghai）给本群过生日的人一句祝福。只存月-日。
-hour = 9
-# 如果 9 点那会儿机器人不在，这几个小时内补上
-window_hours = 3
-# /生日列表 看未来多少天
-lookahead_days = 30
-
-[chatty]
-# /今日话痨 /本周话痨。只记条数，不记内容。retain_days 至少 7，方便算一周。
-top_n = 10
-retain_days = 8
-
-[reminder]
-# /提醒 的上限。时间用 Asia/Shanghai。
-max_per_user = 8
-max_per_group = 40
-# 循环提醒的最短间隔（分钟）。每天一次不受这个限制卡住。
-min_interval_minutes = 30
-
-[link_cache]
-# 解析结果缓存（秒）。Redis 可用时放 Redis，否则用内存 LRU。
-ttl_seconds = 600
-# 同一群同一链接在这段时间内不重复解析、不重复发送
-dedupe_seconds = 180
-# 内存缓存条数上限
-max_items = 256
-
-[image_manager]
-image_height = 1920
-image_width = 1080
+[napcat_ws]
+uri = "ws://localhost:8080"
+token = ""
+reconnect_interval = 5
 
 [reverse_ws]
 enabled = false
@@ -102,52 +118,17 @@ host = "0.0.0.0"
 port = 3002
 token = ""
 
-[threading]
-max_workers = 10
-client_max_workers = 5
+[discord]
+enabled = false
+token = ""
 
-[bilibili]
-sessdata = ""
-bili_jct = ""
-buvid3 = ""
-
-[douyin]
-# douyin2api 服务密钥（https://dy-api.d1ck.top，需向服务方申请），留空则跳过该解析通道
-api_key = ""
-# 远梦API（https://api.qzqi.com）DouYinVideo 接口密钥，留空则跳过该解析通道（也支持环境变量 DOUYIN_QZQI_APIKEY）
-qzqi_api_key = ""
-# makuo API（https://api.makuo.cc）接口令牌，留空则跳过该解析通道（也支持环境变量 DOUYIN_MAKUO_TOKEN）
-makuo_token = ""
-
-[jinman]
-# 禁漫天堂（JMComic）PDF 解析：自建 JMComic-Api 服务地址（https://github.com/FfmpegZZZ/JMComic-Api）
-api_base = "http://127.0.0.1:8699"
-# PDF 生成超时（秒），首本生成需下载全部图片
-timeout = 600
-
-# =============================================================================
-# 水鱼查分器（diving-fish）OAuth 配置（可选，maimaiDX B50 等查分功能）
-# 申请入口：https://auth.diving-fish.com/console（登记应用后生成 client_secret）
-# =============================================================================
-[divingfish]
-client_id = ""            # 水鱼开发者控制台应用 ID
-client_secret = ""        # 机密客户端凭据，仅存服务端，勿提交
-auth_base = "https://auth.diving-fish.com"                              # 授权服务器
-api_base = "https://www.diving-fish.com/api/maimaidxprober"             # 查分器 API
-
-[ehentai]
-# E-Hentai / ExHentai 画廊解析：自建 RESTful-ehentai-api 服务地址（https://github.com/bandcomic/RESTful-ehentai-api）
-api_base = "http://127.0.0.1:8677"
-# 画廊详情请求超时（秒）
-timeout = 30
-# 可选：E-Hentai/ExHentai Cookie（访问 ExHentai 全部内容需要，留空则以游客身份访问公开 E-Hentai）
-cookie = ""
+[cross_platform]
+enabled = false
 
 [local_file_server]
 # 生产若要中转视频/图片给 NapCat，设为 true。CI / 无 NapCat 的环境保持 false。
 enabled = false
-# 必须是 0.0.0.0。NeoBot 走 host 网络，NapCat 在独立容器 wb-napcat 里，
-# 只监听 127.0.0.1 时容器访问不到这个端口。
+# 容器内需监听 0.0.0.0 才能接受外部访问；仅同机进程使用时建议收紧为 127.0.0.1。
 host = "0.0.0.0"
 port = 3003
 # NapCat 拉取文件用的根地址。留空时：能看到 docker0 就用它（常见是 http://172.17.0.1:3003），
@@ -157,12 +138,18 @@ port = 3003
 # 下载接口不校验额外 token：NapCat 只会 GET 这个 URL，带了鉴权头反而会 403。
 base_url = ""
 
-[discord]
+[mcc_adapter]
+# 8800 上的 mcc-service 已下线。保持 false：适配器不会启动，也不会去探测该端口。
+# 若生产 config.toml 里写成了 true，请改回 false，否则日志会持续出现「MCC 服务不可达」。
 enabled = false
-token = ""
+service_url = "http://127.0.0.1:8800"
+service_token = "replace-me"
+timeout_ms = 10000
+listener_ignore_senders = []          # 游戏内监听忽略的桥接机器人昵称
 
-[cross_platform]
-enabled = false
+# =============================================================================
+# 四、功能插件配置（可按需迁移到 plugins_config/<插件名>.toml 或 config.d/*.toml）
+# =============================================================================
 
 [daily]
 # /今日运势 的盐。换掉会使同一天的结果改变。不是密钥，可以留空。
@@ -266,19 +253,59 @@ play_url_template = "https://api.injahow.cn/meting/?server=netease&type=url&id={
 link_card = true
 timeout = 12
 
-[logging]
-# 默认使用 INFO，避免生产环境 DEBUG 日志落盘过多敏感上下文与占用磁盘
-level = "INFO"
-file_level = "INFO"
-console_level = "INFO"
-# 日志文件保留天数，超过后由 loguru 自动删除
-retention_days = 7
+[birthday]
+# 每天这个钟点（Asia/Shanghai）给本群过生日的人一句祝福。只存月-日。
+hour = 9
+# 如果 9 点那会儿机器人不在，这几个小时内补上
+window_hours = 3
+# /生日列表 看未来多少天
+lookahead_days = 30
 
-[mcc_adapter]
-# 8800 上的 mcc-service 已下线。保持 false：适配器不会启动，也不会去探测该端口。
-# 若生产 config.toml 里写成了 true，请改回 false，否则日志会持续出现「MCC 服务不可达」。
-enabled = false
-service_url = "http://127.0.0.1:8800"
-service_token = "replace-me"
-timeout_ms = 10000
-listener_ignore_senders = []          # 游戏内监听忽略的桥接机器人昵称
+[chatty]
+# /今日话痨 /本周话痨。只记条数，不记内容。retain_days 至少 7，方便算一周。
+top_n = 10
+retain_days = 8
+
+[reminder]
+# /提醒 的上限。时间用 Asia/Shanghai。
+max_per_user = 8
+max_per_group = 40
+# 循环提醒的最短间隔（分钟）。每天一次不受这个限制卡住。
+min_interval_minutes = 30
+
+[bilibili]
+sessdata = ""
+bili_jct = ""
+buvid3 = ""
+
+[douyin]
+# douyin2api 服务密钥（https://dy-api.d1ck.top，需向服务方申请），留空则跳过该解析通道
+api_key = ""
+# 远梦API（https://api.qzqi.com）DouYinVideo 接口密钥，留空则跳过该解析通道（也支持环境变量 DOUYIN_QZQI_APIKEY）
+qzqi_api_key = ""
+# makuo API（https://api.makuo.cc）接口令牌，留空则跳过该解析通道（也支持环境变量 DOUYIN_MAKUO_TOKEN）
+makuo_token = ""
+
+[jinman]
+# 禁漫天堂（JMComic）PDF 解析：自建 JMComic-Api 服务地址（https://github.com/FfmpegZZZ/JMComic-Api）
+api_base = "http://127.0.0.1:8699"
+# PDF 生成超时（秒），首本生成需下载全部图片
+timeout = 600
+
+# =============================================================================
+# 水鱼查分器（diving-fish）OAuth 配置（可选，maimaiDX B50 等查分功能）
+# 申请入口：https://auth.diving-fish.com/console（登记应用后生成 client_secret）
+# =============================================================================
+[divingfish]
+client_id = ""            # 水鱼开发者控制台应用 ID
+client_secret = ""        # 机密客户端凭据，仅存服务端，勿提交
+auth_base = "https://auth.diving-fish.com"                              # 授权服务器
+api_base = "https://www.diving-fish.com/api/maimaidxprober"             # 查分器 API
+
+[ehentai]
+# E-Hentai / ExHentai 画廊解析：自建 RESTful-ehentai-api 服务地址（https://github.com/bandcomic/RESTful-ehentai-api）
+api_base = "http://127.0.0.1:8677"
+# 画廊详情请求超时（秒）
+timeout = 30
+# 可选：E-Hentai/ExHentai Cookie（访问 ExHentai 全部内容需要，留空则以游客身份访问公开 E-Hentai）
+cookie = ""
